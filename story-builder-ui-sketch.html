@@ -1,0 +1,1056 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Story Builder — UI Sketch (field kit)</title>
+  <style>
+    :root {
+      --bg: #e8e6e1;
+      --panel: #f5f4f1;
+      --ink: #1c1b19;
+      --muted: #5c5954;
+      --line: #b8b4ab;
+      --accent: #2f4a3c;
+      --accent-ink: #f5f4f1;
+      --warn: #6b3b2a;
+      --locked: #4a4a48;
+      --chat-w: 340px;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Segoe UI", system-ui, sans-serif;
+      background: var(--bg);
+      color: var(--ink);
+      min-height: 100vh;
+    }
+    .app { max-width: 1180px; margin: 0 auto; padding: 1rem 1rem 3rem; }
+    header.top h1 { font-size: 1.15rem; font-weight: 650; margin: 0; }
+    header.top p { margin: 0.15rem 0 0.75rem; color: var(--muted); font-size: 0.85rem; }
+    .nav-screens {
+      display: flex; flex-wrap: wrap; gap: 0.4rem; margin-bottom: 1rem;
+      padding: 0.6rem; background: var(--panel); border: 1px solid var(--line);
+    }
+    .nav-screens button {
+      border: 1px solid var(--line); background: #fff; color: var(--ink);
+      padding: 0.35rem 0.6rem; font-size: 0.8rem; cursor: pointer; border-radius: 2px;
+    }
+    .nav-screens button.active {
+      background: var(--accent); color: var(--accent-ink); border-color: var(--accent);
+    }
+    .screen { display: none; }
+    .screen.active { display: block; }
+    .frame {
+      border: 1px solid var(--line); background: var(--panel);
+      min-height: 560px; display: flex; flex-direction: column; position: relative;
+    }
+    .chrome {
+      display: flex; align-items: center; justify-content: space-between; gap: 0.75rem;
+      padding: 0.55rem 0.75rem; border-bottom: 1px solid var(--line);
+      background: #fff; flex-wrap: wrap;
+    }
+    .chrome .brand { font-weight: 600; font-size: 0.95rem; }
+    .chrome .meta { color: var(--muted); font-size: 0.8rem; }
+    .shell-tabs { display: flex; gap: 0.15rem; flex-wrap: wrap; margin-top: 0.25rem; }
+    .shell-tabs button {
+      border: 1px solid transparent; background: transparent; color: var(--muted);
+      padding: 0.25rem 0.55rem; font-size: 0.8rem; cursor: pointer;
+    }
+    .shell-tabs button.on {
+      color: var(--ink); border-color: var(--line); background: var(--panel); font-weight: 600;
+    }
+    .split {
+      display: grid;
+      grid-template-columns: var(--chat-w) 1fr;
+      flex: 1;
+      min-height: 480px;
+    }
+    @media (max-width: 820px) { .split { grid-template-columns: 1fr; } }
+    .chat-panel {
+      border-right: 1px solid var(--line); background: #fff;
+      display: flex; flex-direction: column; min-height: 420px;
+    }
+    .chat-panel .chat-head {
+      padding: 0.5rem 0.65rem; border-bottom: 1px solid var(--line);
+      font-size: 0.75rem; color: var(--muted); text-transform: uppercase;
+      letter-spacing: 0.05em; font-weight: 650;
+    }
+    .chat-panel .chat-head strong {
+      color: var(--accent); font-weight: 700; text-transform: none;
+      letter-spacing: 0; font-size: 0.8rem;
+    }
+    .chat-log { flex: 1; padding: 0.65rem; overflow: auto; font-size: 0.85rem; line-height: 1.45; }
+    .chat-line { margin: 0.45rem 0; }
+    .chat-line .who { font-weight: 650; }
+    .chat-compose { border-top: 1px solid var(--line); padding: 0.5rem 0.65rem; }
+    .chat-compose .input {
+      border: 1px solid var(--line); padding: 0.4rem; min-height: 2.4rem;
+      background: #fafaf8; color: var(--muted); font-size: 0.85rem; margin-bottom: 0.35rem;
+    }
+    .work { padding: 0.75rem; overflow: auto; background: var(--panel); }
+    .box {
+      border: 1px dashed var(--line); background: #fff; padding: 0.65rem; margin-bottom: 0.65rem;
+    }
+    .box h3 {
+      margin: 0 0 0.5rem; font-size: 0.75rem; text-transform: uppercase;
+      letter-spacing: 0.06em; color: var(--muted); font-weight: 650;
+    }
+    .ghost { color: var(--muted); font-size: 0.85rem; line-height: 1.45; }
+    .btn {
+      display: inline-block; border: 1px solid var(--line); background: #fff;
+      padding: 0.35rem 0.65rem; font-size: 0.8rem; cursor: pointer;
+      border-radius: 2px; margin: 0.15rem 0.15rem 0.15rem 0;
+    }
+    .btn.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+    .btn.warn { border-color: var(--warn); color: var(--warn); }
+    .card-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 0.65rem; }
+    .card { border: 1px solid var(--line); background: #fff; padding: 0.75rem; }
+    .card .lock { font-size: 0.75rem; color: var(--locked); text-transform: uppercase; letter-spacing: 0.05em; }
+    .field { margin-bottom: 0.45rem; font-size: 0.85rem; }
+    .field label { display: block; color: var(--muted); font-size: 0.72rem; margin-bottom: 0.15rem; }
+    .field .input, .input {
+      border: 1px solid var(--line); padding: 0.35rem 0.45rem; background: #fafaf8; color: var(--ink);
+    }
+    .list-item {
+      border-bottom: 1px solid var(--line); padding: 0.55rem 0; font-size: 0.85rem;
+      display: flex; justify-content: space-between; gap: 0.5rem; align-items: flex-start;
+    }
+    .badge {
+      font-size: 0.7rem; padding: 0.15rem 0.4rem; border: 1px solid var(--line); color: var(--muted);
+      white-space: nowrap;
+    }
+    .badge.ok { border-color: var(--accent); color: var(--accent); }
+    .note {
+      margin-top: 0.5rem; font-size: 0.8rem; color: var(--muted);
+      border-left: 3px solid var(--line); padding-left: 0.6rem;
+    }
+    .meter { font-size: 0.72rem; color: var(--muted); margin-top: 0.35rem; }
+    .modal-back {
+      background: rgba(28, 27, 25, 0.35); padding: 2rem 1rem; min-height: 480px;
+      display: flex; align-items: center; justify-content: center;
+    }
+    .modal { background: #fff; border: 1px solid var(--line); padding: 1.25rem; width: min(360px, 100%); }
+    .modal h2 { margin: 0 0 0.5rem; font-size: 1rem; }
+    .row { display: flex; gap: 0.65rem; flex-wrap: wrap; }
+    .col { flex: 1; min-width: 200px; }
+    .body-pad { padding: 0.75rem; }
+    .optional {
+      display: none;
+      margin-top: 0.5rem;
+      padding-top: 0.5rem;
+      border-top: 1px dashed var(--line);
+    }
+    .optional.open { display: block; }
+    .optional-label {
+      font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.05em;
+      color: var(--muted); margin-bottom: 0.4rem; font-weight: 650;
+    }
+    .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0.45rem; }
+    @media (max-width: 700px) { .grid2 { grid-template-columns: 1fr; } }
+    select.input, .field select {
+      display: block; width: 100%; border: 1px solid var(--line);
+      padding: 0.35rem 0.45rem; background: #fafaf8; color: var(--ink); font-size: 0.85rem;
+    }
+    .rich {
+      border: 1px solid var(--line); background: #fafaf8; min-height: 4.5rem;
+      max-height: 14rem; overflow: auto; padding: 0.45rem 0.5rem;
+      font-size: 0.85rem; line-height: 1.45;
+      resize: vertical;
+    }
+    .rich-toolbar {
+      display: flex; gap: 0.25rem; margin-bottom: 0.25rem; flex-wrap: wrap;
+      align-items: center;
+    }
+    .rich-toolbar span, .rich-toolbar button {
+      border: 1px solid var(--line); background: #fff; padding: 0.1rem 0.4rem;
+      font-size: 0.72rem; color: var(--muted); border-radius: 2px; cursor: pointer;
+    }
+    .rich-toolbar .expand-btn {
+      margin-left: auto; color: var(--accent); border-color: var(--accent);
+    }
+    .rich ul { margin: 0.25rem 0 0.25rem 1.1rem; padding: 0; }
+    .field-grow .input {
+      min-height: 4.5rem; max-height: 14rem; overflow: auto; resize: vertical;
+      white-space: pre-wrap;
+    }
+    .expand-overlay {
+      display: none; position: fixed; inset: 0; background: rgba(28,27,25,0.45);
+      z-index: 50; align-items: center; justify-content: center; padding: 1rem;
+    }
+    .expand-overlay.open { display: flex; }
+    .expand-panel {
+      background: #fff; border: 1px solid var(--line); width: min(720px, 100%);
+      max-height: min(85vh, 900px); display: flex; flex-direction: column;
+      padding: 0.85rem;
+    }
+    .expand-panel h2 { margin: 0 0 0.5rem; font-size: 1rem; }
+    .expand-panel .rich {
+      flex: 1; min-height: 50vh; max-height: none; resize: none;
+    }
+    .layer {
+      display: none; position: absolute; inset: 0; background: rgba(28, 27, 25, 0.35);
+      z-index: 20; align-items: center; justify-content: center; padding: 1rem;
+    }
+    .layer.open { display: flex; }
+    .toast {
+      margin-top: 0.6rem; padding: 0.5rem 0.65rem; background: var(--ink); color: var(--accent-ink);
+      font-size: 0.8rem; display: flex; justify-content: space-between; align-items: center;
+      gap: 0.5rem; flex-wrap: wrap;
+    }
+    .toast .btn { margin: 0 0 0 0.25rem; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header class="top">
+      <h1>Story Builder — UI sketch</h1>
+      <p>Locked field kit: essentials visible · optional collapsed · AI chat on every section · fields always editable</p>
+    </header>
+    <nav class="nav-screens" id="nav"></nav>
+
+    <!-- A -->
+    <section class="screen active" data-screen="A">
+      <div class="frame">
+        <div class="chrome">
+          <div><div class="brand">Story Builder</div><div class="meta">Local · Encrypted at rest</div></div>
+          <button class="btn" data-go="J">Settings</button>
+        </div>
+        <div class="body-pad">
+          <button class="btn primary" data-go="C">+ New story</button>
+          <div class="card-grid" style="margin-top:0.75rem">
+            <div class="card">
+              <div class="lock">Locked</div>
+              <div style="margin:0.4rem 0;font-weight:600">Locked story</div>
+              <div class="ghost">Updated Dec 14</div>
+              <div style="margin-top:0.6rem"><button class="btn primary" data-go="B">Unlock</button> <button class="btn warn" data-open-modal="mDelete">Delete…</button></div>
+            </div>
+            <div class="card">
+              <div class="lock">Locked</div>
+              <div style="margin:0.4rem 0;font-weight:600">Locked story</div>
+              <div class="ghost">Updated Dec 10</div>
+              <div style="margin-top:0.6rem"><button class="btn primary" data-go="B">Unlock</button> <button class="btn warn" data-open-modal="mDelete">Delete…</button></div>
+            </div>
+          </div>
+          <div style="margin-top:0.75rem"><button class="btn" data-toggle-panel="inactiveA">Show inactive (1)</button></div>
+          <div class="optional" id="inactiveA">
+            <div class="optional-label">Inactive · hidden from this list</div>
+            <div class="list-item"><span>Locked story</span><span class="badge">Inactive · Dec 9</span></div>
+            <p class="note">Reactivate comes in a later release. Content stays encrypted while inactive.</p>
+          </div>
+        </div>
+        <div class="layer" id="mDelete">
+          <div class="modal">
+            <h2>Move story to inactive?</h2>
+            <p class="ghost">It will leave this list. Nothing is erased, and it can be reactivated later. The story stays encrypted.</p>
+            <button class="btn warn" data-close-modal>Move to inactive</button>
+            <button class="btn" data-close-modal>Cancel</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- A2 empty state -->
+    <section class="screen" data-screen="A2">
+      <div class="frame">
+        <div class="chrome">
+          <div><div class="brand">Story Builder</div><div class="meta">Local · Encrypted at rest</div></div>
+          <button class="btn" data-go="J">Settings</button>
+        </div>
+        <div class="body-pad">
+          <button class="btn primary" data-go="C">+ New story</button>
+          <div class="box" style="margin-top:0.75rem">
+            <h3>No stories yet</h3>
+            <p class="ghost">Create a story and choose its password. Everything you write is encrypted with that password. If you forget it, the story cannot be recovered.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- B -->
+    <section class="screen" data-screen="B">
+      <div class="frame">
+        <div class="modal-back">
+          <div class="modal">
+            <h2>Unlock story</h2>
+            <p class="ghost">Password required before chat or fields appear.</p>
+            <div class="field"><label>Password</label><div class="input">••••••••••••</div></div>
+            <button class="btn primary" data-go="E">Unlock</button>
+            <button class="btn" data-go="A">Cancel</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- B2 wrong password -->
+    <section class="screen" data-screen="B2">
+      <div class="frame">
+        <div class="modal-back">
+          <div class="modal">
+            <h2>Unlock story</h2>
+            <p class="ghost">Password required before chat or fields appear.</p>
+            <div class="field"><label>Password</label><div class="input" style="border-color:var(--warn)">••••••••</div></div>
+            <p style="color:var(--warn);font-size:0.8rem;margin:0.35rem 0 0.6rem">Wrong password. Nothing was opened. Try again. There is no password reset.</p>
+            <button class="btn primary" data-go="B2">Unlock</button>
+            <button class="btn" data-go="A">Cancel</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- C -->
+    <section class="screen" data-screen="C">
+      <div class="frame">
+        <div class="chrome"><div class="brand">New story</div><button class="btn" data-go="A">Cancel</button></div>
+        <div class="body-pad" style="max-width:420px">
+          <div class="field"><label>Optional list label (encrypted)</label><div class="input">Working title / blank</div></div>
+          <div class="field"><label>Password</label><div class="input">••••••••••••</div></div>
+          <div class="field"><label>Confirm password</label><div class="input">••••••••••••</div></div>
+          <p class="ghost">Forgotten password = unrecoverable.</p>
+          <button class="btn primary" data-go="E">Create & go to Intake</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- E Intake -->
+    <section class="screen" data-screen="E">
+      <div class="frame">
+        <div class="chrome">
+          <div>
+            <div class="brand">Unlocked story</div>
+            <div class="shell-tabs">
+              <button class="on" data-go="E">Intake</button>
+              <button data-go="F">Cast</button>
+              <button data-go="G">Outline</button>
+              <button data-go="K">Manuscript</button>
+              <button data-go="I">Continuity</button>
+              <button data-go="L">AI log</button><button data-go="J">Settings</button>
+            </div>
+          </div>
+          <div><span class="badge ok">Unlocked</span> <button class="btn warn" data-go="A">Lock</button></div>
+        </div>
+        <div class="split">
+          <aside class="chat-panel">
+            <div class="chat-head">AI chat · scope: <strong>Intake / Canon</strong> · <button class="btn" data-go="L" style="padding:0.1rem 0.35rem;font-size:0.7rem;text-transform:none;letter-spacing:0">AI log</button></div>
+            <div class="chat-log">
+              <div class="chat-line"><span class="who">You:</span> I want a dark fantasy about a ledger that rewrites guilt…</div>
+              <div class="chat-line"><span class="who">AI:</span> I’ll fill the essentials on the right — edit anything, then lock when it feels stable.</div>
+              <div class="chat-line ghost" style="font-size:0.75rem;border-top:1px dashed var(--line);padding-top:0.4rem">History stored on this thread (encrypted). Open <strong>AI log</strong> to see full packs sent to Ollama.</div>
+            </div>
+            <div class="chat-compose">
+              <div class="input">Explain the story you want…</div>
+              <button class="btn primary">Send</button>
+              <button class="btn">Apply AI to essentials</button>
+              <div class="meter">Pack: this Intake thread + current canon fields · ~1,240 tokens for next send</div>
+            </div>
+          </aside>
+          <main class="work">
+            <div class="box">
+              <h3>Essentials</h3>
+              <div class="field"><label>Working title</label><div class="input">The Red Ledger</div></div>
+              <div class="field">
+                <label>Logline — basic story definition (who wants what, what’s in the way)</label>
+                <div class="rich-toolbar"><span>B</span><span>I</span><span>•</span><span>1.</span><button type="button" class="expand-btn" data-expand="Logline">Expand</button></div>
+                <div class="rich" data-expand-src>A forger must steal proof her brother was framed before the archive rewrites him out of existence.</div>
+              </div>
+              <div class="grid2">
+                <div class="field"><label>Genre</label><div class="input">Dark fantasy</div></div>
+                <div class="field"><label>Tone</label><div class="input">Grim, intimate</div></div>
+                <div class="field"><label>POV</label><div class="input">3rd limited · mostly Mara</div></div>
+                <div class="field">
+                  <label>Tense</label>
+                  <select class="input">
+                    <option selected>Past</option>
+                    <option>Present</option>
+                    <option>Mixed (advanced)</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label>Rating</label>
+                  <select class="input">
+                    <option>PG</option>
+                    <option selected>PG-13</option>
+                    <option>R</option>
+                    <option>Explicit</option>
+                  </select>
+                </div>
+              </div>
+              <div class="field">
+                <label>Story setting (overall) — world frame; not every location</label>
+                <div class="rich-toolbar"><span>B</span><span>I</span><span>•</span><span>1.</span><button type="button" class="expand-btn" data-expand="Story setting">Expand</button></div>
+                <div class="rich" data-expand-src>Rain-soaked port city.<br />Civic archive that “corrects” inconvenient people.<ul><li>Night markets</li><li>Salt air, ink, wet stone</li></ul></div>
+                <p class="note" style="margin-top:0.35rem">Drag the corner to resize · Expand for a larger editor. Travel locations go on the chapter scene card.</p>
+              </div>
+              <div class="field">
+                <label>Must haves</label>
+                <div class="rich-toolbar"><span>B</span><span>I</span><span>•</span><span>1.</span><button type="button" class="expand-btn" data-expand="Must haves">Expand</button></div>
+                <div class="rich" data-expand-src><ul><li>Morally gray choices</li><li>Slow-burn trust</li><li>Archive as antagonist force</li></ul></div>
+              </div>
+              <div class="field">
+                <label>Hard nos</label>
+                <div class="rich-toolbar"><span>B</span><span>I</span><span>•</span><span>1.</span><button type="button" class="expand-btn" data-expand="Hard nos">Expand</button></div>
+                <div class="rich" data-expand-src><ul><li>Comic-relief sidekick</li><li>Cheap resurrection</li><li>Explaining the theme out loud</li></ul></div>
+              </div>
+              <button class="btn" data-opt="opt-canon">Show optional</button>
+              <div class="optional" id="opt-canon">
+                <div class="optional-label">Optional</div>
+                <div class="field"><label>Themes</label><div class="input">Guilt, memory, who owns the past</div></div>
+                <div class="field"><label>Ending intention</label><div class="input">Bittersweet</div></div>
+                <div class="field"><label>Feels like (comps)</label><div class="input">…</div></div>
+                <div class="field"><label>Extra style notes</label><div class="input">…</div></div>
+              </div>
+              <div style="margin-top:0.5rem"><button class="btn primary">Lock canon</button></div>
+              <div class="toast"><span>Applied 6 fields from chat. Undo stays for 10 s.</span><span><button class="btn">Undo</button> <button class="btn">Dismiss</button></span></div>
+            </div>
+          </main>
+        </div>
+      </div>
+    </section>
+
+    <!-- F Cast -->
+    <section class="screen" data-screen="F">
+      <div class="frame">
+        <div class="chrome">
+          <div>
+            <div class="brand">Unlocked story</div>
+            <div class="shell-tabs">
+              <button data-go="E">Intake</button>
+              <button class="on" data-go="F">Cast</button>
+              <button data-go="G">Outline</button>
+              <button data-go="K">Manuscript</button>
+              <button data-go="I">Continuity</button>
+              <button data-go="L">AI log</button><button data-go="J">Settings</button>
+            </div>
+          </div>
+          <div><span class="badge ok">Unlocked</span> <button class="btn warn" data-go="A">Lock</button></div>
+        </div>
+        <div class="split">
+          <aside class="chat-panel">
+            <div class="chat-head">AI chat · scope: <strong>Cast</strong> · <button class="btn" data-go="L" style="padding:0.1rem 0.35rem;font-size:0.7rem;text-transform:none;letter-spacing:0">AI log</button></div>
+            <div class="chat-log">
+              <div class="chat-line"><span class="who">You:</span> Help me invent a morally gray fixer who might betray the lead…</div>
+              <div class="chat-line"><span class="who">AI:</span> Essentials on the sheet — apply or type over them. Aim for 3–6 characters.</div>
+            </div>
+            <div class="chat-compose">
+              <div class="input">Talk about characters…</div>
+              <button class="btn primary">Send</button>
+              <button class="btn">Apply to selected character</button>
+              <div class="meter">Pack: canon blurb + cast snapshot + Cast thread</div>
+            </div>
+          </aside>
+          <main class="work">
+            <div class="row">
+              <div class="col box" style="flex:0.85">
+                <h3>Characters</h3>
+                <button class="btn primary">+ Add</button>
+                <div class="list-item"><span>Mara Voss</span><span class="badge">POV</span></div>
+                <div class="list-item"><span>Kael Rine</span><span class="badge">ally?</span></div>
+                <div class="list-item"><span>The Archivist</span><span class="badge">force</span></div>
+                <p class="note">Start small. Add people when a chapter needs them.</p>
+              </div>
+              <div class="col box">
+                <h3>Essentials</h3>
+                <div class="field"><label>Name</label><div class="input">Kael Rine</div></div>
+                <div class="field"><label>Role</label><div class="input">Ally / possible traitor</div></div>
+                <div class="field"><label>Goal — what they want</label><div class="input">Erase a debt before it kills him</div></div>
+                <div class="field"><label>Pressure — fear, flaw, or what they might do wrong</label><div class="input" style="min-height:2.2rem">Believes loyalty is a luxury; will sell Mara out if cornered</div></div>
+                <div class="field"><label>Voice — one line</label><div class="input">Warm, never answers directly</div></div>
+                <div class="field"><label>POV character?</label><div class="input">No (for now)</div></div>
+                <div class="field"><label>Who’s-who line</label><div class="input">Charming fixer helping Mara; hiding a second ledger page.</div></div>
+                <button class="btn" data-opt="opt-cast">Show optional</button>
+                <div class="optional" id="opt-cast">
+                  <div class="optional-label">Optional</div>
+                  <div class="field"><label>Appearance (2–3 details)</label><div class="input">…</div></div>
+                  <div class="field"><label>Secret</label><div class="input">…</div></div>
+                  <div class="field"><label>Arc (starts → ends)</label><div class="input">…</div></div>
+                  <div class="field"><label>Relationships</label><div class="input">…</div></div>
+                </div>
+                <div style="margin-top:0.4rem"><button class="btn primary">Save</button></div>
+              </div>
+            </div>
+          </main>
+        </div>
+      </div>
+    </section>
+
+    <!-- G Outline -->
+    <section class="screen" data-screen="G">
+      <div class="frame">
+        <div class="chrome">
+          <div>
+            <div class="brand">Unlocked story</div>
+            <div class="shell-tabs">
+              <button data-go="E">Intake</button>
+              <button data-go="F">Cast</button>
+              <button class="on" data-go="G">Outline</button>
+              <button data-go="K">Manuscript</button>
+              <button data-go="I">Continuity</button>
+              <button data-go="L">AI log</button><button data-go="J">Settings</button>
+            </div>
+          </div>
+          <div><span class="badge ok">Unlocked</span> <button class="btn warn" data-go="A">Lock</button></div>
+        </div>
+        <div class="split">
+          <aside class="chat-panel">
+            <div class="chat-head">AI chat · scope: <strong>Outline</strong> · <button class="btn" data-go="L" style="padding:0.1rem 0.35rem;font-size:0.7rem;text-transform:none;letter-spacing:0">AI log</button></div>
+            <div class="chat-log">
+              <div class="chat-line"><span class="who">You:</span> Twelve chapters, midpoint betrayal…</div>
+              <div class="chat-line"><span class="who">AI:</span> I’ll propose title / POV / purpose / turn — you edit the list.</div>
+            </div>
+            <div class="chat-compose">
+              <div class="input">Talk about structure…</div>
+              <button class="btn primary">Send</button>
+              <button class="btn">Apply chapter suggestions</button>
+              <div class="meter">Pack: canon + who’s-who + outline + Outline thread</div>
+            </div>
+          </aside>
+          <main class="work">
+            <div class="box">
+              <h3>Chapter list — essentials only</h3>
+              <button class="btn primary">+ Add at end</button>
+              <button class="btn" data-opt="opt-outline">Show optional fields on cards</button>
+
+              <div class="list-item">
+                <div style="flex:1">
+                  <div class="grid2">
+                    <div class="field" style="margin:0"><label>#1 Title</label><div class="input">Opening wound</div></div>
+                    <div class="field" style="margin:0"><label>POV</label><div class="input">Mara</div></div>
+                  </div>
+                  <div class="field"><label>Purpose</label><div class="input">Show the wound and why the ledger matters</div></div>
+                  <div class="field"><label>Turn — what changed by the end</label><div class="input">She decides to steal proof</div></div>
+                  <div class="optional" id="opt-outline">
+                    <div class="optional-label">Optional on each chapter</div>
+                    <div class="field"><label>Hook into next</label><div class="input">…</div></div>
+                    <div class="field"><label>Subplot tags</label><div class="input">…</div></div>
+                  </div>
+                </div>
+                <div style="display:flex;flex-direction:column;gap:0.2rem;align-items:stretch">
+                  <button class="btn" title="Move up" disabled>↑</button>
+                  <button class="btn" title="Move down">↓</button>
+                  <button class="btn primary" data-go="H">Open</button>
+                </div>
+              </div>
+              <div style="text-align:center;margin:0.15rem 0">
+                <button class="btn">+ Insert chapter here</button>
+              </div>
+
+              <div class="list-item">
+                <div style="flex:1">
+                  <div class="grid2">
+                    <div class="field" style="margin:0"><label>#2 Title</label><div class="input">False credentials</div></div>
+                    <div class="field" style="margin:0"><label>POV</label><div class="input">Mara</div></div>
+                  </div>
+                  <div class="field"><label>Purpose</label><div class="input">Get her inside the archive with Kael</div></div>
+                  <div class="field"><label>Turn</label><div class="input">She notices page 17 was altered</div></div>
+                </div>
+                <div style="display:flex;flex-direction:column;gap:0.2rem">
+                  <button class="btn" title="Move up">↑</button>
+                  <button class="btn" title="Move down">↓</button>
+                  <button class="btn primary" data-go="H">Open</button>
+                </div>
+              </div>
+              <div style="text-align:center;margin:0.15rem 0">
+                <button class="btn">+ Insert chapter here</button>
+              </div>
+
+              <div class="list-item">
+                <div style="flex:1">
+                  <div class="grid2">
+                    <div class="field" style="margin:0"><label>#3 Title</label><div class="input">The second page</div></div>
+                    <div class="field" style="margin:0"><label>POV</label><div class="input">Mara</div></div>
+                  </div>
+                  <div class="field"><label>Purpose</label><div class="input">Force a trust test with Kael</div></div>
+                  <div class="field"><label>Turn</label><div class="input">He pockets a page she didn’t see</div></div>
+                </div>
+                <div style="display:flex;flex-direction:column;gap:0.2rem">
+                  <button class="btn" title="Move up">↑</button>
+                  <button class="btn" title="Move down" disabled>↓</button>
+                  <button class="btn primary" data-go="H">Open</button>
+                </div>
+              </div>
+              <div style="text-align:center;margin:0.15rem 0">
+                <button class="btn">+ Insert chapter here</button>
+              </div>
+
+              <p class="note">Insert between any chapters · ↑↓ reorder · numbers renumber automatically (1…N). <strong>Manuscript always follows this order</strong> — move a chapter here and the full story view updates.</p>
+            </div>
+          </main>
+        </div>
+      </div>
+    </section>
+
+    <!-- H Chapter — simplified Plan → Write → Finish -->
+    <section class="screen" data-screen="H">
+      <div class="frame">
+        <div class="chrome">
+          <div>
+            <div class="brand">Chapter 3 — The second page</div>
+            <div class="shell-tabs">
+              <button class="on" data-hstep="plan">1. Plan</button>
+              <button data-hstep="write">2. Write</button>
+              <button data-hstep="finish">3. Finish</button>
+            </div>
+          </div>
+          <div>
+            <button class="btn" data-go="G">← Outline</button>
+            <button class="btn" data-go="L">AI log</button>
+            <button class="btn" data-go="J">Settings</button>
+            <span class="badge ok">Unlocked</span>
+            <button class="btn warn" data-go="A">Lock</button>
+          </div>
+        </div>
+        <div class="split">
+          <aside class="chat-panel">
+            <div class="chat-head">AI chat · scope: <strong>Chapter 3</strong> · <button class="btn" data-go="L" style="padding:0.1rem 0.35rem;font-size:0.7rem;text-transform:none;letter-spacing:0">AI log</button></div>
+            <div class="chat-log">
+              <div class="chat-line"><span class="who">You:</span> Mara and Kael sneak into the archive at night. She finds the altered page, almost gets caught when she hears her old mentor, decides to trust Kael — and he secretly pockets a second page. Keep it in the stacks, tense, not abstract.</div>
+              <div class="chat-line"><span class="who">AI:</span> Got it. I drafted a scene card and 5 beats. Click <strong>Apply to scene &amp; beats</strong>, tweak anything, then go to <strong>2. Write</strong>.</div>
+            </div>
+            <div class="chat-compose">
+              <div class="input">Describe what you want in this chapter…</div>
+              <button class="btn primary">Send</button>
+              <button class="btn primary">Apply to scene &amp; beats</button>
+              <div class="meter">Normal path: talk → apply plan → Write chapter. You don’t have to fill the form first.</div>
+            </div>
+          </aside>
+          <main class="work">
+            <!-- STEP 1 PLAN -->
+            <div data-hpanel="plan">
+              <p class="ghost" style="margin-top:0"><strong>Step 1 — Plan.</strong> Tell the AI what happens (left). It fills this form. Or type here yourself.</p>
+              <div class="box">
+                <h3>Scene card</h3>
+                <div class="grid2">
+                  <div class="field"><label>POV</label><div class="input">Mara</div></div>
+                  <div class="field"><label>Time</label><div class="input">After closing bells</div></div>
+                </div>
+                <div class="field"><label>Place (this chapter)</label><div class="input">Civic archive, night stack</div></div>
+                <div class="field"><label>Goal</label><div class="input">Steal proof her brother was framed</div></div>
+                <div class="field"><label>Obstacle</label><div class="input">Watched halls; Kael may be compromised</div></div>
+              </div>
+              <div class="box field-grow">
+                <h3>Beats (checklist of events)</h3>
+                <div class="rich-toolbar"><button type="button" class="expand-btn" data-expand="Beats">Expand</button></div>
+                <div class="input" data-expand-src style="min-height:5.5rem">1. Enter under false credentials
+2. Find ledger page 17 altered
+3. Hear mentor’s voice nearby
+4. Choose to trust Kael anyway
+5. Kael pockets a second page she doesn’t see</div>
+                <p class="note">Drag corner to grow · Expand for a tall editor.</p>
+              </div>
+              <button class="btn primary" data-hstep="write">Next: Write chapter →</button>
+              <div class="toast"><span>Applied scene card and 5 beats. Undo stays for 10 s.</span><span><button class="btn">Undo</button> <button class="btn">Dismiss</button></span></div>
+            </div>
+
+            <!-- STEP 2 WRITE -->
+            <div data-hpanel="write" style="display:none">
+              <p class="ghost" style="margin-top:0"><strong>Step 2 — Write.</strong> One main action. Everything else is secondary.</p>
+              <div class="box">
+                <button class="btn primary" style="font-size:0.95rem;padding:0.5rem 0.9rem">Write chapter (AI)</button>
+                <button class="btn">Paste my own writing instead…</button>
+                <p class="note">AI uses: story canon + this scene card + beats + short continuity — not the whole book.</p>
+                <div class="toast"><span>Drafting chapter 3… about 1–2 min · 412 words so far</span><span><button class="btn">Stop</button></span></div>
+              </div>
+              <div class="box">
+                <h3>Draft (editable)</h3>
+                <div class="rich-toolbar"><span>B</span><span>I</span><span>•</span><button type="button" class="expand-btn" data-expand="Chapter draft">Expand</button></div>
+                <div class="rich" data-expand-src style="min-height:10rem">The chapter text appears here after Write or Paste. You can edit freely.</div>
+                <div style="margin-top:0.5rem">
+                  <button class="btn">Continue (if AI stopped mid-way)</button>
+                  <button class="btn primary" data-hstep="finish">Next: Finish →</button>
+                </div>
+              </div>
+              <button class="btn" data-hstep="plan">← Back to Plan</button>
+            </div>
+
+            <!-- STEP 3 FINISH -->
+            <div data-hpanel="finish" style="display:none">
+              <p class="ghost" style="margin-top:0"><strong>Step 3 — Finish.</strong> Fix with AI if needed, then Accept into the Manuscript.</p>
+              <div class="box">
+                <div class="field"><label>What should change? (or just say it in chat)</label><div class="input" style="min-height:2.4rem">Too abstract on the trust beat — show it in gesture.</div></div>
+                <button class="btn">Revise with this feedback</button>
+              </div>
+              <div class="box">
+                <h3>Ready?</h3>
+                <button class="btn primary" style="font-size:0.95rem;padding:0.5rem 0.9rem">Accept into Manuscript</button>
+                <p class="note">Accept makes this the official chapter text. Outline order still controls where it sits in the full story.</p>
+                <button class="btn">View older versions…</button>
+              </div>
+              <button class="btn" data-hstep="write">← Back to Write</button>
+            </div>
+          </main>
+        </div>
+      </div>
+    </section>
+
+    <!-- K Manuscript / Full story -->
+    <section class="screen" data-screen="K">
+      <div class="frame">
+        <div class="chrome">
+          <div>
+            <div class="brand">Unlocked story</div>
+            <div class="shell-tabs">
+              <button data-go="E">Intake</button>
+              <button data-go="F">Cast</button>
+              <button data-go="G">Outline</button>
+              <button class="on" data-go="K">Manuscript</button>
+              <button data-go="I">Continuity</button>
+              <button data-go="L">AI log</button><button data-go="J">Settings</button>
+            </div>
+          </div>
+          <div>
+            <span class="badge ok">Unlocked</span>
+            <button class="btn primary">+ Add existing chapter</button>
+            <button class="btn" data-open-modal="mExport">Export…</button>
+            <button class="btn warn" data-go="A">Lock</button>
+          </div>
+        </div>
+        <div class="layer" id="mExport">
+          <div class="modal">
+            <h2>Export as plaintext?</h2>
+            <p class="ghost">The file will not be encrypted. Anyone who opens it can read the whole story. Keep it somewhere you trust and delete it when you are done.</p>
+            <button class="btn warn" data-close-modal>Export plaintext</button>
+            <button class="btn" data-close-modal>Cancel</button>
+          </div>
+        </div>
+        <div class="body-pad" style="max-width:42rem;margin:0 auto">
+          <p class="ghost" style="margin-top:0">Full story in <strong>outline order</strong>. Reorder on Outline → this view follows. Already wrote chapters elsewhere? Use <strong>Add existing chapter</strong> to paste them in as accepted prose.</p>
+
+          <div class="box" style="border-style:solid">
+            <h3>Add existing chapter (import)</h3>
+            <div class="field"><label>Insert position</label>
+              <select class="input">
+                <option>At end</option>
+                <option>After chapter 1</option>
+                <option>After chapter 2</option>
+              </select>
+            </div>
+            <div class="grid2">
+              <div class="field"><label>Title</label><div class="input">Chapter I already wrote</div></div>
+              <div class="field"><label>POV (optional)</label><div class="input">Mara</div></div>
+            </div>
+            <div class="field"><label>Purpose / turn (optional — can fill later)</label><div class="input">…</div></div>
+            <div class="field">
+              <label>Paste prose</label>
+              <div class="rich-toolbar"><span>B</span><span>I</span><span>•</span><span>1.</span><button type="button" class="expand-btn" data-expand="Pasted chapter">Expand</button></div>
+              <div class="rich" data-expand-src style="min-height:7rem">Paste your existing chapter text here…</div>
+            </div>
+            <button class="btn primary">Save as accepted in Manuscript</button>
+            <p class="note">Creates the Outline row + accepted prose together. You can open it later to add beats or ask AI to revise.</p>
+          </div>
+
+          <article class="box">
+            <h3>Chapter 1 — Opening wound <button class="btn" data-go="H" style="float:right;margin:0">Edit</button></h3>
+            <p class="ghost" style="margin:0;line-height:1.55">Accepted prose appears here as continuous reading text…</p>
+          </article>
+
+          <article class="box">
+            <h3>Chapter 2 — False credentials <button class="btn" data-go="H" style="float:right;margin:0">Edit</button></h3>
+            <p class="ghost" style="margin:0;line-height:1.55">…next accepted chapter in current outline order…</p>
+          </article>
+
+          <article class="box" style="border-style:solid;opacity:0.85">
+            <h3>Chapter 3 — The second page <span class="badge">Not drafted</span> <button class="btn" data-go="H" style="float:right;margin:0">Open</button></h3>
+            <p class="ghost" style="margin:0">Placeholder until drafted/imported. Or open chapter → <strong>Paste existing prose</strong>.</p>
+          </article>
+
+          <p class="note">Reorder on Outline still reshuffles everything here — including imported chapters.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- I Continuity -->
+    <section class="screen" data-screen="I">
+      <div class="frame">
+        <div class="chrome">
+          <div>
+            <div class="brand">Unlocked story</div>
+            <div class="shell-tabs">
+              <button data-go="E">Intake</button>
+              <button data-go="F">Cast</button>
+              <button data-go="G">Outline</button>
+              <button data-go="K">Manuscript</button>
+              <button class="on" data-go="I">Continuity</button>
+              <button data-go="L">AI log</button><button data-go="J">Settings</button>
+            </div>
+          </div>
+          <div><span class="badge ok">Unlocked</span> <button class="btn warn" data-go="A">Lock</button></div>
+        </div>
+        <div class="split">
+          <aside class="chat-panel">
+            <div class="chat-head">AI chat · scope: <strong>Continuity</strong> · <button class="btn" data-go="L" style="padding:0.1rem 0.35rem;font-size:0.7rem;text-transform:none;letter-spacing:0">AI log</button></div>
+            <div class="chat-log">
+              <div class="chat-line"><span class="who">You:</span> Who knows about the vinegar ink after chapter 2?</div>
+              <div class="chat-line"><span class="who">AI:</span> I’ll propose note updates — keep this freeform; no timeline database.</div>
+            </div>
+            <div class="chat-compose">
+              <div class="input">Ask about continuity…</div>
+              <button class="btn primary">Send</button>
+              <button class="btn">Apply to rolling notes</button>
+              <div class="meter">Pack: rolling notes + recent summaries + Continuity thread</div>
+            </div>
+          </aside>
+          <main class="work">
+            <div class="box">
+              <h3>Rolling notes — freeform essential</h3>
+              <div class="rich-toolbar"><span>B</span><span>I</span><span>•</span><button type="button" class="expand-btn" data-expand="Rolling notes">Expand</button></div>
+              <div class="rich" data-expand-src style="min-height:8rem">Who knows what · injuries · time passed · open threads
+<ul><li>Mara knows page 17 was altered</li><li>Kael has a second page (Mara does not)</li><li>Vinegar ink smell planted for later</li></ul></div>
+              <button class="btn primary">Save</button>
+            </div>
+            <div class="box">
+              <h3>Chapter summaries — after Accept (editable)</h3>
+              <div class="field"><label>Ch 1</label><div class="rich-toolbar"><button type="button" class="expand-btn" data-expand="Chapter 1 summary">Expand</button></div><div class="rich" data-expand-src style="min-height:2.2rem">• …</div></div>
+              <div class="field"><label>Ch 2</label><div class="rich-toolbar"><button type="button" class="expand-btn" data-expand="Chapter 2 summary">Expand</button></div><div class="rich" data-expand-src style="min-height:2.2rem">• …</div></div>
+              <p class="note">These feed future drafts so you don’t paste full chapters into context.</p>
+            </div>
+          </main>
+        </div>
+      </div>
+    </section>
+
+    <!-- J -->
+    <!-- L AI log / Troubleshoot -->
+    <section class="screen" data-screen="L">
+      <div class="frame">
+        <div class="chrome">
+          <div>
+            <div class="brand">Unlocked story</div>
+            <div class="shell-tabs">
+              <button data-go="E">Intake</button>
+              <button data-go="F">Cast</button>
+              <button data-go="G">Outline</button>
+              <button data-go="K">Manuscript</button>
+              <button data-go="I">Continuity</button>
+              <button class="on" data-go="L">AI log</button><button data-go="J">Settings</button>
+            </div>
+          </div>
+          <div><span class="badge ok">Unlocked</span> <button class="btn warn" data-go="A">Lock</button></div>
+        </div>
+        <div class="body-pad">
+          <p class="ghost" style="margin-top:0">Encrypted in this story’s DB · visible only while unlocked · <strong>not</strong> written to server log files. Filter by thread to troubleshoot.</p>
+          <div class="row">
+            <div class="col box" style="flex:0.9">
+              <h3>Threads</h3>
+              <div class="list-item"><span>Intake / Canon</span><span class="badge ok">active</span></div>
+              <div class="list-item"><span>Cast</span><span class="badge">12 msgs</span></div>
+              <div class="list-item"><span>Outline</span><span class="badge">8 msgs</span></div>
+              <div class="list-item"><span>Chapter 3</span><span class="badge">6 msgs</span></div>
+              <div class="list-item"><span>Continuity</span><span class="badge">3 msgs</span></div>
+            </div>
+            <div class="col box">
+              <h3>Interactions — Intake / Canon</h3>
+              <div class="list-item">
+                <div>
+                  <strong>chat</strong> · just now · 1.2s · 840→120 tok
+                  <div class="ghost">User asked to draft canon essentials</div>
+                </div>
+                <button class="btn" data-logdetail="1">View pack</button>
+              </div>
+              <div class="list-item">
+                <div>
+                  <strong>extract_json</strong> · 2m ago · 0.8s · ok
+                  <div class="ghost">Apply suggestions → fields</div>
+                </div>
+                <button class="btn" data-logdetail="2">View pack</button>
+              </div>
+              <div id="logDetail" class="box" style="display:none;margin-top:0.75rem;border-style:solid">
+                <h3>Ollama request (compiled)</h3>
+                <div class="rich" style="min-height:8rem;font-family:ui-monospace,monospace;font-size:0.75rem;white-space:pre-wrap">system: You are a literary co-author…
+--- canon fields ---
+title: The Red Ledger
+logline: …
+--- thread ---
+user: I want a dark fantasy…
+assistant: …</div>
+                <h3 style="margin-top:0.65rem">Model response</h3>
+                <div class="rich" style="min-height:5rem;font-family:ui-monospace,monospace;font-size:0.75rem;white-space:pre-wrap">Here’s an updated logline and boundaries…</div>
+                <button class="btn" id="logDetailHide">Hide</button>
+              </div>
+            </div>
+          </div>
+          <p class="note">Chat panel shows the conversation; this page shows the full pack actually sent (system + fields + messages) for debugging.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- W idle lock warning -->
+    <section class="screen" data-screen="W">
+      <div class="frame">
+        <div class="chrome">
+          <div>
+            <div class="brand">Unlocked story</div>
+            <div class="shell-tabs"><button data-go="E">Intake</button><button data-go="F">Cast</button><button data-go="G">Outline</button><button data-go="K">Manuscript</button><button data-go="I">Continuity</button><button data-go="L">AI log</button><button data-go="J">Settings</button></div>
+          </div>
+          <div><span class="badge ok">Unlocked</span> <button class="btn warn" data-go="A">Lock</button></div>
+        </div>
+        <div class="body-pad ghost">Chapter 3 · Write. The screen is paused behind the warning.</div>
+        <div class="layer open" id="mIdle">
+          <div class="modal">
+            <h2>Still there?</h2>
+            <p class="ghost">No activity for 28 minutes. This story locks in 2:00. Unsaved text in open fields will be lost.</p>
+            <button class="btn primary" data-close-modal>Stay unlocked</button>
+            <button class="btn" data-go="A">Save and lock</button>
+            <button class="btn warn" data-go="A">Lock without saving</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="screen" data-screen="J">
+      <div class="frame">
+        <div class="chrome"><div class="brand">Settings</div><button class="btn" data-go="A">Back</button></div>
+        <div class="body-pad" style="max-width:480px">
+          <p class="ghost">No story secrets. Ollama connection only.</p>
+          <div class="field"><label>Ollama base URL</label><div class="input">http://192.168.1.29:11434</div></div>
+          <div class="field"><label>Model</label><div class="input">richardyoung/qwen4-…:Q5_K_M</div></div>
+          <div class="field"><label>Idle auto-lock (minutes)</label><div class="input">30</div></div>
+          <button class="btn primary">Save</button>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <div class="expand-overlay" id="expandOverlay" aria-hidden="true">
+    <div class="expand-panel">
+      <h2 id="expandTitle">Edit</h2>
+      <div class="rich-toolbar"><span>B</span><span>I</span><span>•</span><span>1.</span></div>
+      <div class="rich" id="expandBody" contenteditable="true" spellcheck="true"></div>
+      <div style="margin-top:0.65rem">
+        <button class="btn primary" id="expandDone">Done</button>
+        <button class="btn" id="expandCancel">Cancel</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const screens = [
+      { id: "A", label: "A List" },
+      { id: "A2", label: "A2 Empty" },
+      { id: "B", label: "B Unlock" },
+      { id: "B2", label: "B2 Wrong password" },
+      { id: "C", label: "C New" },
+      { id: "E", label: "E Intake" },
+      { id: "F", label: "F Cast" },
+      { id: "G", label: "G Outline" },
+      { id: "H", label: "H Chapter" },
+      { id: "K", label: "K Manuscript" },
+      { id: "I", label: "I Continuity" },
+      { id: "L", label: "L AI log" },
+      { id: "W", label: "W Idle lock" },
+      { id: "J", label: "J Settings" },
+    ];
+    const nav = document.getElementById("nav");
+    screens.forEach((s) => {
+      const b = document.createElement("button");
+      b.textContent = s.label;
+      b.dataset.go = s.id;
+      if (s.id === "A") b.classList.add("active");
+      nav.appendChild(b);
+    });
+    function show(id) {
+      document.querySelectorAll(".screen").forEach((el) => {
+        el.classList.toggle("active", el.dataset.screen === id);
+      });
+      nav.querySelectorAll("button").forEach((b) => {
+        b.classList.toggle("active", b.dataset.go === id);
+      });
+    }
+    function showHStep(step) {
+      const root = document.querySelector('.screen[data-screen="H"]');
+      if (!root) return;
+      root.querySelectorAll("[data-hpanel]").forEach((p) => {
+        p.style.display = p.getAttribute("data-hpanel") === step ? "block" : "none";
+      });
+      root.querySelectorAll("[data-hstep]").forEach((b) => {
+        if (b.tagName === "BUTTON" && b.closest(".shell-tabs")) {
+          b.classList.toggle("on", b.getAttribute("data-hstep") === step);
+        }
+      });
+    }
+
+    let expandSource = null;
+    const expandOverlay = document.getElementById("expandOverlay");
+    const expandBody = document.getElementById("expandBody");
+    const expandTitle = document.getElementById("expandTitle");
+
+    function closeExpand(save) {
+      if (save && expandSource) {
+        expandSource.innerHTML = expandBody.innerHTML;
+      }
+      expandSource = null;
+      expandOverlay.classList.remove("open");
+      expandOverlay.setAttribute("aria-hidden", "true");
+    }
+
+    document.body.addEventListener("click", (e) => {
+      const go = e.target.closest("[data-go]");
+      if (go) {
+        show(go.dataset.go);
+        if (go.dataset.go === "H") showHStep("plan");
+        return;
+      }
+      const hstep = e.target.closest("[data-hstep]");
+      if (hstep) {
+        showHStep(hstep.getAttribute("data-hstep"));
+        return;
+      }
+      const opt = e.target.closest("[data-opt]");
+      if (opt) {
+        const panel = document.getElementById(opt.dataset.opt);
+        if (!panel) return;
+        const open = panel.classList.toggle("open");
+        opt.textContent = open ? "Hide optional" : (opt.dataset.opt === "opt-outline" ? "Show optional fields on cards" : "Show optional");
+        return;
+      }
+      const expandBtn = e.target.closest("[data-expand]");
+      if (expandBtn) {
+        const field = expandBtn.closest(".field, .box");
+        const src = field && field.querySelector("[data-expand-src]");
+        if (!src) return;
+        expandSource = src;
+        expandTitle.textContent = expandBtn.getAttribute("data-expand") || "Edit";
+        expandBody.innerHTML = src.innerHTML;
+        expandOverlay.classList.add("open");
+        expandOverlay.setAttribute("aria-hidden", "false");
+        expandBody.focus();
+        return;
+      }
+      const toggleBtn = e.target.closest("[data-toggle-panel]");
+      if (toggleBtn) {
+        const p = document.getElementById(toggleBtn.dataset.togglePanel);
+        if (p) p.classList.toggle("open");
+        return;
+      }
+      const modalBtn = e.target.closest("[data-open-modal]");
+      if (modalBtn) {
+        const m = document.getElementById(modalBtn.dataset.openModal);
+        if (m) m.classList.add("open");
+        return;
+      }
+      const closeBtn = e.target.closest("[data-close-modal]");
+      if (closeBtn) {
+        const layer = closeBtn.closest(".layer");
+        if (layer) layer.classList.remove("open");
+        return;
+      }
+      if (e.target.id === "expandDone") {
+        closeExpand(true);
+        return;
+      }
+      if (e.target.id === "expandCancel" || e.target === expandOverlay) {
+        closeExpand(false);
+        return;
+      }
+      if (e.target.closest("[data-logdetail]")) {
+        const d = document.getElementById("logDetail");
+        if (d) d.style.display = "block";
+        return;
+      }
+      if (e.target.id === "logDetailHide") {
+        const d = document.getElementById("logDetail");
+        if (d) d.style.display = "none";
+      }
+    });
+  </script>
+</body>
+</html>

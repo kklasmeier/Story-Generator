@@ -1,0 +1,42 @@
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+htmlcov/
+.coverage
+.coverage.*
+dist/
+build/
+
+# Secrets & local config — never commit
+.env
+.env.*
+!.env.example
+
+# Story Builder runtime data (registry + encrypted story DBs)
+# Created automatically on first run under STORY_DATA_DIR (default: ./data)
+data/
+*.sqlite
+*.sqlite3
+*.db
+*.vault.json
+
+# OS / editor
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+.idea/
+.vscode/
+*.code-workspace
+
+# Logs / temp
+*.log
+/tmp/
+.cache/
