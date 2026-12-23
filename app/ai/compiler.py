@@ -1,170 +1,175 @@
-"""Prompt compiler — §7 MUST INCLUDE / MUST EXCLUDE packs."""
+"""Prompt compiler — segment workflow MUST INCLUDE / MUST EXCLUDE packs."""
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
 from app.ai.budgets import (
-    JSON_JOBS,
+    NO_HISTORY_JOBS,
     PROSE_JOBS,
     SLICE_CAPS,
     build_meter,
     estimate_tokens,
     history_cap,
+    truncate_for_summary,
     truncate_keep_end,
     truncate_to_tokens,
 )
 from app.ai.prompts import SCHEMA_FOR_JOB, system_prompt
 from app.db.story import StoryDB
 
-# Explicit include sets per job family
+# Style notes field removed in Intake cutover; prose jobs still get DEFAULT_STYLE via system.
+DEFAULT_STYLE_NOTE = (
+    "(Use system VOICE rules. No separate story style notes in this cutover.)"
+)
+
 INCLUDES: dict[str, frozenset[str]] = {
     "intake_chat": frozenset({"system_role", "intake_snapshot", "thread_history"}),
     "intake_extract": frozenset(
         {"system_role", "intake_snapshot", "thread_history", "json_schema"}
     ),
     "cast_chat": frozenset(
-        {"system_role", "canon", "cast_whos_who", "cast_sheet", "thread_history"}
+        {"system_role", "canon", "cast_list", "thread_history"}
     ),
     "cast_extract": frozenset(
-        {
-            "system_role",
-            "canon",
-            "cast_whos_who",
-            "cast_sheet",
-            "thread_history",
-            "json_schema",
-        }
+        {"system_role", "canon", "cast_list", "thread_history", "json_schema"}
     ),
     "outline_chat": frozenset(
-        {"system_role", "canon", "cast_whos_who", "outline_list", "thread_history"}
+        {"system_role", "canon", "cast_list", "outline_list", "thread_history"}
     ),
     "outline_extract": frozenset(
         {
             "system_role",
             "canon",
-            "cast_whos_who",
+            "cast_list",
             "outline_list",
             "thread_history",
             "json_schema",
         }
     ),
-    "chapter_plan_chat": frozenset(
+    "beat_plan_chat": frozenset(
         {
             "system_role",
             "canon",
-            "cast_whos_who",
-            "cast_sheet",
-            "chapter_row",
-            "outline_neighbors",
+            "cast_list",
+            "character_evolution",
             "rolling_notes",
-            "summaries_tail",
-            "scene_beats",
+            "chapter_row",
+            "chapter_setup",
+            "beat_list",
+            "saved_chapter_summaries",
             "thread_history",
         }
     ),
-    "chapter_plan_extract": frozenset(
+    "beat_plan_extract": frozenset(
         {
             "system_role",
             "canon",
-            "cast_whos_who",
-            "cast_sheet",
-            "chapter_row",
-            "outline_neighbors",
+            "cast_list",
+            "character_evolution",
             "rolling_notes",
-            "summaries_tail",
-            "scene_beats",
+            "chapter_row",
+            "chapter_setup",
+            "beat_list",
+            "saved_chapter_summaries",
             "thread_history",
             "json_schema",
         }
     ),
-    "chapter_draft": frozenset(
+    "write_segment": frozenset(
         {
             "system_role",
             "style",
             "canon",
-            "cast_whos_who",
-            "cast_sheet",
-            "chapter_row",
-            "scene_beats",
+            "cast_list",
+            "character_evolution",
             "rolling_notes",
-            "summaries_tail",
-            "draft",
-            "thread_history",
+            "chapter_row",
+            "current_beat",
+            "prior_segment_summaries",
+            "segment_prose",
         }
     ),
-    "chapter_continue": frozenset(
+    "write_segment_continue": frozenset(
         {
             "system_role",
             "style",
             "canon",
-            "cast_whos_who",
-            "cast_sheet",
-            "chapter_row",
-            "scene_beats",
+            "cast_list",
+            "character_evolution",
             "rolling_notes",
-            "summaries_tail",
-            "draft",
-            "thread_history",
+            "chapter_row",
+            "current_beat",
+            "prior_segment_summaries",
+            "segment_prose",
         }
     ),
-    "chapter_revise_chat": frozenset(
+    "write_segment_revise": frozenset(
         {
             "system_role",
             "style",
             "canon",
-            "cast_whos_who",
-            "cast_sheet",
-            "chapter_row",
-            "scene_beats",
+            "cast_list",
+            "character_evolution",
             "rolling_notes",
-            "summaries_tail",
-            "draft",
-            "thread_history",
+            "chapter_row",
+            "current_beat",
+            "prior_segment_summaries",
+            "segment_prose",
         }
     ),
-    "chapter_revise": frozenset(
+    "write_segment_review": frozenset(
         {
             "system_role",
             "style",
             "canon",
-            "cast_whos_who",
-            "cast_sheet",
+            "cast_list",
+            "character_evolution",
+            "rolling_notes",
             "chapter_row",
-            "scene_beats",
-            "rolling_notes",
-            "summaries_tail",
-            "draft",
-            "thread_history",
+            "current_beat",
+            "prior_segment_summaries",
+            "segment_prose",
         }
     ),
-    "continuity_chat": frozenset(
+    "write_selection_rewrite": frozenset(
         {
             "system_role",
+            "style",
             "canon",
+            "cast_list",
+            "chapter_row",
+            "current_beat",
             "rolling_notes",
-            "summaries_tail",
-            "thread_history",
         }
     ),
-    "continuity_notes_extract": frozenset(
+    "segment_summary": frozenset(
         {
             "system_role",
-            "canon",
-            "rolling_notes",
-            "summaries_tail",
-            "thread_history",
+            "chapter_row",
+            "current_beat",
+            "segment_prose",
             "json_schema",
         }
     ),
-    "chapter_summary": frozenset(
+    "continuity_update": frozenset(
         {
             "system_role",
-            "official_prose_K",
-            "summary_K",
+            "canon",
+            "cast_list",
+            "rolling_notes",
+            "character_evolution",
+            "assembled_chapter",
+            "saved_chapter_summaries",
+            "json_schema",
+        }
+    ),
+    "refresh_chapter_summary": frozenset(
+        {
+            "system_role",
             "chapter_row",
+            "assembled_chapter",
             "json_schema",
         }
     ),
@@ -172,35 +177,58 @@ INCLUDES: dict[str, frozenset[str]] = {
 
 EXCLUDES_ASSERT: dict[str, frozenset[str]] = {
     "intake_chat": frozenset(
-        {"draft", "outline_list", "scene_beats", "cast_sheet", "rolling_notes", "summaries_tail"}
+        {
+            "cast_list",
+            "outline_list",
+            "beat_list",
+            "segment_prose",
+            "rolling_notes",
+            "character_evolution",
+        }
     ),
     "intake_extract": frozenset(
-        {"draft", "outline_list", "scene_beats", "cast_sheet", "rolling_notes", "summaries_tail"}
+        {
+            "cast_list",
+            "outline_list",
+            "beat_list",
+            "segment_prose",
+            "rolling_notes",
+            "character_evolution",
+        }
     ),
     "cast_chat": frozenset(
-        {"draft", "outline_list", "scene_beats", "rolling_notes", "summaries_tail"}
+        {"outline_list", "beat_list", "segment_prose", "rolling_notes"}
     ),
     "cast_extract": frozenset(
-        {"draft", "outline_list", "scene_beats", "rolling_notes", "summaries_tail"}
+        {"outline_list", "beat_list", "segment_prose", "rolling_notes"}
     ),
     "outline_chat": frozenset(
-        {"draft", "scene_beats", "cast_sheet", "rolling_notes", "summaries_tail"}
+        {"beat_list", "segment_prose", "rolling_notes", "character_evolution"}
     ),
     "outline_extract": frozenset(
-        {"draft", "scene_beats", "cast_sheet", "rolling_notes", "summaries_tail"}
+        {"beat_list", "segment_prose", "rolling_notes", "character_evolution"}
     ),
-    "chapter_plan_chat": frozenset({"draft", "official_prose_K", "outline_list"}),
-    "chapter_plan_extract": frozenset({"draft", "official_prose_K", "outline_list"}),
-    "chapter_draft": frozenset({"official_prose_K", "outline_list"}),
-    "chapter_continue": frozenset({"official_prose_K", "outline_list"}),
-    "chapter_revise": frozenset({"official_prose_K", "outline_list"}),
-    "chapter_revise_chat": frozenset({"official_prose_K", "outline_list"}),
-    "continuity_chat": frozenset({"draft", "official_prose_K", "outline_list", "cast_sheet", "scene_beats"}),
-    "continuity_notes_extract": frozenset(
-        {"draft", "official_prose_K", "outline_list", "cast_sheet", "scene_beats"}
+    "beat_plan_chat": frozenset({"segment_prose", "assembled_chapter"}),
+    "beat_plan_extract": frozenset({"segment_prose", "assembled_chapter"}),
+    "write_segment": frozenset({"thread_history", "beat_list", "assembled_chapter"}),
+    "write_segment_continue": frozenset(
+        {"thread_history", "beat_list", "assembled_chapter"}
     ),
-    "chapter_summary": frozenset(
-        {"thread_history", "draft", "scene_beats", "cast_sheet", "outline_list", "cast_whos_who"}
+    "write_segment_revise": frozenset(
+        {"thread_history", "beat_list", "assembled_chapter"}
+    ),
+    "write_segment_review": frozenset(
+        {"thread_history", "beat_list", "assembled_chapter"}
+    ),
+    "write_selection_rewrite": frozenset(
+        {"thread_history", "segment_prose", "prior_segment_summaries"}
+    ),
+    "segment_summary": frozenset(
+        {"thread_history", "cast_list", "rolling_notes", "prior_segment_summaries"}
+    ),
+    "continuity_update": frozenset({"thread_history", "beat_list", "segment_prose"}),
+    "refresh_chapter_summary": frozenset(
+        {"thread_history", "cast_list", "rolling_notes", "beat_list"}
     ),
 }
 
@@ -224,81 +252,57 @@ def _md_block(title: str, body: str) -> str:
 def _canon_text(db: StoryDB, *, prefer_snapshot: bool = True) -> str:
     canon = db.get_canon()
     if prefer_snapshot and canon.get("canon_saved_at"):
-        snap = db.get_canon_snapshot()
-        if snap:
-            source = snap
-        else:
-            source = canon
+        source = db.get_canon_snapshot() or canon
     else:
         source = canon
-    keys = [
-        "working_title",
-        "logline",
-        "genre",
-        "tone",
-        "pov",
-        "tense",
-        "rating",
-        "setting",
-        "must_haves",
-        "hard_nos",
-        "themes",
-        "ending_intention",
-        "comps",
-    ]
+    # Always emit all four Intake slots so the model sees the closed field kit.
     lines = []
-    for k in keys:
+    for k in ("working_title", "logline", "tone", "rating"):
         v = source.get(k)
-        if v:
-            lines.append(f"- {k}: {v}")
-    return "\n".join(lines) or "(no canon yet)"
+        lines.append(f"- {k}: {v if v else '(empty)'}")
+    return "\n".join(lines)
 
 
-def _intake_snapshot(db: StoryDB) -> str:
-    # Current fields even if Save canon not pressed
-    return _canon_text(db, prefer_snapshot=False)
-
-
-def _whos_who(db: StoryDB) -> str:
+def _cast_list(db: StoryDB) -> str:
     lines = []
     for ch in db.list_characters():
-        name = ch.get("name") or "Untitled"
-        role = ch.get("role") or ""
-        who = ch.get("whos_who") or ""
-        lines.append(f"- {name} ({role}): {who}".rstrip(": "))
+        lines.append(
+            f"- [{ch['id'][:8]}…] {ch.get('name') or 'Untitled'} "
+            f"({ch.get('role') or ''})\n"
+            f"  nicknames: {ch.get('nicknames') or ''}\n"
+            f"  personality: {ch.get('personality') or ''}\n"
+            f"  relationships: {ch.get('relationships') or ''}"
+        )
     return "\n".join(lines) or "(no cast)"
 
 
-def _sheet(db: StoryDB, character_id: str | None) -> str:
-    if not character_id:
-        return "(no character selected)"
-    ch = db.get_character(character_id)
-    if not ch:
-        return "(character missing)"
-    keys = [
-        "name",
-        "role",
-        "goal",
-        "pressure",
-        "voice",
-        "whos_who",
-        "appearance",
-        "secret",
-        "arc",
-        "relationships",
-    ]
-    lines = [f"- {k}: {ch.get(k) or ''}" for k in keys]
-    lines.append(f"- pov_eligible: {bool(ch.get('pov_eligible'))}")
+def _evolution_text(db: StoryDB) -> str:
+    evo = db.get_character_evolution()
+    chars = evo.get("characters") or {}
+    if not chars:
+        return "(none yet — use baseline cast personality)"
+    as_of = ""
+    if evo.get("as_of_sort_order"):
+        as_of = f" (as of end of Ch {evo['as_of_sort_order']}"
+        if evo.get("as_of_title"):
+            as_of += f": {evo['as_of_title']}"
+        as_of += ")"
+    lines = [f"Character evolution{as_of}:"]
+    name_by_id = {c["id"]: c.get("name") or "" for c in db.list_characters()}
+    for cid, text in chars.items():
+        name = name_by_id.get(cid) or cid[:8]
+        lines.append(f"- {name}: {text}")
     return "\n".join(lines)
 
 
 def _outline_list(db: StoryDB) -> str:
     lines = []
     for ch in db.list_chapters():
+        status = "Saved" if ch.get("has_official") else "Working"
         lines.append(
-            f"- Ch {ch['sort_order']} [{ch['id'][:8]}…] "
-            f"title={ch.get('title') or ''} | pov={ch.get('pov_name') or ''} | "
-            f"purpose={ch.get('purpose') or ''} | turn={ch.get('turn') or ''}"
+            f"- Ch {ch['sort_order']} [{ch['id'][:8]}…] [{status}] "
+            f"title={ch.get('title') or ''} | purpose={ch.get('purpose') or ''} | "
+            f"summary={ch.get('summary') or ''}"
         )
     return "\n".join(lines) or "(no chapters)"
 
@@ -310,52 +314,83 @@ def _chapter_row(db: StoryDB, chapter_id: str) -> str:
     return (
         f"Ch {ch['sort_order']} id={ch['id']}\n"
         f"title: {ch.get('title') or ''}\n"
-        f"pov: {ch.get('pov_name') or ''}\n"
         f"purpose: {ch.get('purpose') or ''}\n"
-        f"turn: {ch.get('turn') or ''}\n"
-        f"hook: {ch.get('hook') or ''}\n"
-        f"subplot_tags: {ch.get('subplot_tags') or ''}"
+        f"summary: {ch.get('summary') or ''}\n"
+        f"has_official: {bool(ch.get('has_official'))}"
     )
 
 
-def _neighbors(db: StoryDB, chapter_id: str) -> str:
-    chapters = db.list_chapters()
-    idx = next((i for i, c in enumerate(chapters) if c["id"] == chapter_id), None)
-    if idx is None:
-        return "(none)"
-    parts = []
-    if idx > 0:
-        p = chapters[idx - 1]
-        parts.append(
-            f"N-1 Ch {p['sort_order']}: {p.get('title') or ''} | "
-            f"{p.get('purpose') or ''} | {p.get('turn') or ''}"
-        )
-    if idx + 1 < len(chapters):
-        n = chapters[idx + 1]
-        parts.append(
-            f"N+1 Ch {n['sort_order']}: {n.get('title') or ''} | "
-            f"{n.get('purpose') or ''} | {n.get('turn') or ''}"
-        )
-    return "\n".join(parts) or "(no neighbors)"
+def _chapter_setup(db: StoryDB, chapter_id: str) -> str:
+    """Writer chapter-setup brief — Plan beats only (not Write segment packs)."""
+    ch = db.get_chapter(chapter_id)
+    if not ch:
+        return "(chapter missing)"
+    setup = (ch.get("setup") or "").strip()
+    if not setup:
+        return "(no chapter setup yet — writer can fill Plan beats → Chapter setup)"
+    return setup
 
 
-def _summaries_tail(db: StoryDB, chapter_id: str | None) -> str:
-    chapters = db.list_chapters()
-    if not chapter_id:
-        # last 1–2 saved in outline order
-        saved = [c for c in chapters if c.get("has_official")]
-        tail = saved[-2:]
-    else:
-        idx = next((i for i, c in enumerate(chapters) if c["id"] == chapter_id), None)
-        if idx is None or idx == 0:
-            return "(none — chapter 1 or missing)"
-        before = chapters[:idx]
-        saved = [c for c in before if c.get("has_official")]
-        tail = saved[-2:]
+def _beat_list(db: StoryDB, chapter_id: str) -> str:
+    """Plan pack: label + brief + notes (notes are planner/writer reminders)."""
     lines = []
-    for c in tail:
-        s = db.get_chapter_summary(c["id"])
-        lines.append(f"Ch {c['sort_order']} ({c.get('title') or ''}):\n{s or '(empty)'}")
+    for b in db.list_beats(chapter_id):
+        line = (
+            f"- Beat {b['sort_order']} [{b['id'][:8]}…] "
+            f"label={b.get('label') or ''} | brief={b.get('brief') or ''}"
+        )
+        notes = (b.get("notes") or "").strip()
+        if notes:
+            line += f" | notes={notes}"
+        lines.append(line)
+    return "\n".join(lines) or "(no beats yet)"
+
+
+def _current_beat(db: StoryDB, beat_id: str | None) -> str:
+    """Write pack: label + brief only — never include beat notes."""
+    if not beat_id:
+        return "(no beat selected)"
+    b = db.get_beat(beat_id)
+    if not b:
+        return "(beat missing)"
+    chapters = db.list_beats(b["chapter_id"])
+    total = len(chapters)
+    return (
+        f"Beat {b['sort_order']} of {total} id={b['id']}\n"
+        f"label: {b.get('label') or ''}\n"
+        f"brief: {b.get('brief') or ''}"
+    )
+
+
+def _prior_summaries(db: StoryDB, chapter_id: str, beat_id: str | None) -> str:
+    if not beat_id:
+        return "(none)"
+    prior = db.prior_segment_summaries(chapter_id, beat_id)
+    if not prior:
+        return "(none — first beat)"
+    lines = []
+    for p in prior:
+        lines.append(
+            f"- Beat {p['sort_order']} ({p.get('label') or ''}): "
+            f"{p.get('summary') or '(no summary yet)'}"
+        )
+    return "\n".join(lines)
+
+
+def _saved_summaries_tail(db: StoryDB, chapter_id: str | None) -> str:
+    chapters = db.list_chapters()
+    if chapter_id:
+        idx = next((i for i, c in enumerate(chapters) if c["id"] == chapter_id), None)
+        before = chapters[:idx] if idx is not None else chapters
+    else:
+        before = chapters
+    saved = [c for c in before if c.get("has_official")][-3:]
+    lines = []
+    for c in saved:
+        lines.append(
+            f"Ch {c['sort_order']} ({c.get('title') or ''}):\n"
+            f"{c.get('summary') or '(empty)'}"
+        )
     return "\n\n".join(lines) or "(none)"
 
 
@@ -367,6 +402,7 @@ def compile_pack(
     scope: str,
     chapter_id: str | None = None,
     character_id: str | None = None,
+    beat_id: str | None = None,
     summary_chapter_id: str | None = None,
 ) -> CompiledPack:
     if job_type not in INCLUDES:
@@ -377,37 +413,22 @@ def compile_pack(
     used: list[str] = []
 
     include_style = "style" in includes or job_type in PROSE_JOBS
-    style_notes = None
-    canon = db.get_canon()
-    if include_style:
-        style_notes = canon.get("style_notes") or canon.get("style_rules")
-
-    sys = system_prompt(job_type, include_style=include_style, style_notes=style_notes)
+    sys = system_prompt(job_type, include_style=include_style, style_notes=None)
     slices["system_role"] = truncate_to_tokens(sys, SLICE_CAPS["system_role"])
 
     if "intake_snapshot" in includes:
         slices["intake_snapshot"] = truncate_to_tokens(
-            _intake_snapshot(db), SLICE_CAPS["intake_snapshot"]
+            _canon_text(db, prefer_snapshot=False), SLICE_CAPS["intake_snapshot"]
         )
     if "canon" in includes:
         slices["canon"] = truncate_to_tokens(_canon_text(db), SLICE_CAPS["canon"])
-    if "style" in includes and "style" not in slices:
-        slices["style"] = truncate_to_tokens(
-            (canon.get("style_notes") or "")[:2000], SLICE_CAPS["style"]
-        )
-    if "cast_whos_who" in includes:
-        slices["cast_whos_who"] = truncate_to_tokens(
-            _whos_who(db), SLICE_CAPS["cast_whos_who"]
-        )
-    if "cast_sheet" in includes:
-        # POV character for chapter jobs if no selection
-        cid = character_id
-        if not cid and chapter_id:
-            ch = db.get_chapter(chapter_id)
-            if ch and ch.get("pov_name"):
-                cid = db.find_character_id_by_name(ch["pov_name"])
-        slices["cast_sheet"] = truncate_to_tokens(
-            _sheet(db, cid), SLICE_CAPS["cast_sheet"]
+    if "style" in includes:
+        slices["style"] = truncate_to_tokens(DEFAULT_STYLE_NOTE, SLICE_CAPS["style"])
+    if "cast_list" in includes:
+        slices["cast_list"] = truncate_to_tokens(_cast_list(db), SLICE_CAPS["cast_list"])
+    if "character_evolution" in includes:
+        slices["character_evolution"] = truncate_to_tokens(
+            _evolution_text(db), SLICE_CAPS["character_evolution"]
         )
     if "outline_list" in includes:
         slices["outline_list"] = truncate_to_tokens(
@@ -417,63 +438,61 @@ def compile_pack(
         slices["chapter_row"] = truncate_to_tokens(
             _chapter_row(db, chapter_id), SLICE_CAPS["chapter_row"]
         )
-    if "outline_neighbors" in includes and chapter_id:
-        slices["outline_neighbors"] = truncate_to_tokens(
-            _neighbors(db, chapter_id), SLICE_CAPS["outline_neighbors"]
+    if "chapter_setup" in includes and chapter_id:
+        slices["chapter_setup"] = truncate_to_tokens(
+            _chapter_setup(db, chapter_id), SLICE_CAPS["chapter_setup"]
         )
-    if "scene_beats" in includes and chapter_id:
-        scene = db.get_scene(chapter_id)
-        beats = ""
-        if scene:
-            beats = (
-                f"place: {scene.get('place') or ''}\n"
-                f"goal: {scene.get('goal') or ''}\n"
-                f"obstacle: {scene.get('obstacle') or ''}\n"
-                f"pov: {scene.get('pov') or ''}\n"
-                f"time: {scene.get('time') or ''}\n"
-                f"beats:\n{scene.get('beats') or ''}"
-            )
-        slices["scene_beats"] = truncate_to_tokens(
-            beats or "(empty scene)", SLICE_CAPS["scene_beats"]
+    if "beat_list" in includes and chapter_id:
+        slices["beat_list"] = truncate_to_tokens(
+            _beat_list(db, chapter_id), SLICE_CAPS["beat_list"]
+        )
+    if "current_beat" in includes:
+        slices["current_beat"] = truncate_to_tokens(
+            _current_beat(db, beat_id), SLICE_CAPS["current_beat"]
+        )
+    if "prior_segment_summaries" in includes and chapter_id:
+        slices["prior_segment_summaries"] = truncate_to_tokens(
+            _prior_summaries(db, chapter_id, beat_id),
+            SLICE_CAPS["prior_segment_summaries"],
         )
     if "rolling_notes" in includes:
         notes = db.get_rolling_notes() or ""
         slices["rolling_notes"] = truncate_keep_end(notes, SLICE_CAPS["rolling_notes"])
-    if "summaries_tail" in includes:
-        slices["summaries_tail"] = truncate_to_tokens(
-            _summaries_tail(db, chapter_id), SLICE_CAPS["summaries_tail"]
+    if "saved_chapter_summaries" in includes:
+        slices["saved_chapter_summaries"] = truncate_to_tokens(
+            _saved_summaries_tail(db, chapter_id),
+            SLICE_CAPS["saved_chapter_summaries"],
         )
-    if "draft" in includes and chapter_id:
-        draft = db.get_draft(chapter_id) or ""
-        # Never omit entirely for revise — fail later if too large
-        slices["draft"] = draft
-        if estimate_tokens(draft) > SLICE_CAPS["draft"] and job_type == "chapter_revise":
-            raise ValueError("draft too large for revise pack")
-        if estimate_tokens(draft) > SLICE_CAPS["draft"]:
-            slices["draft"] = truncate_keep_end(draft, SLICE_CAPS["draft"])
-    if "official_prose_K" in includes:
+    if "segment_prose" in includes:
+        prose = ""
+        if beat_id:
+            beat = db.get_beat(beat_id)
+            prose = (beat or {}).get("prose") or ""
+        if estimate_tokens(prose) > SLICE_CAPS["segment_prose"]:
+            prose = truncate_keep_end(prose, SLICE_CAPS["segment_prose"])
+        slices["segment_prose"] = prose or "(empty — write fresh for this beat)"
+    if "assembled_chapter" in includes:
         kid = summary_chapter_id or chapter_id
-        prose = db.get_official_prose(kid) if kid else None
-        slices["official_prose_K"] = truncate_to_tokens(
-            prose or "(missing official prose)", SLICE_CAPS["official_prose_K"]
-        )
-    if "summary_K" in includes:
-        kid = summary_chapter_id or chapter_id
-        s = db.get_chapter_summary(kid) if kid else None
-        slices["summary_K"] = truncate_to_tokens(
-            s or "(none)", SLICE_CAPS["summary_K"]
+        raw = ""
+        if kid:
+            # Prefer official if saved; else working assembly
+            ch = db.get_chapter(kid)
+            if ch and ch.get("has_official"):
+                raw = db.get_official_prose(kid) or ""
+            if not raw.strip():
+                raw = db.assemble_working_prose(kid)
+        slices["assembled_chapter"] = truncate_for_summary(
+            raw or "(empty chapter)", SLICE_CAPS["assembled_chapter"]
         )
     if "json_schema" in includes:
         name = SCHEMA_FOR_JOB.get(job_type, "")
         slices["json_schema"] = f"Return JSON schema: {name}"
 
-    # Assert excludes not present
     banned = EXCLUDES_ASSERT.get(job_type, frozenset())
     leaked = set(slices) & banned
     if leaked:
         raise RuntimeError(f"compiler exclude violation for {job_type}: {leaked}")
 
-    # Build context message from slices (except system + history)
     context_parts = []
     pack_tokens = estimate_tokens(slices["system_role"])
     for key, body in slices.items():
@@ -484,17 +503,19 @@ def compile_pack(
         context_parts.append(block)
         pack_tokens += estimate_tokens(block)
 
-    # History
     thread = None
     history_msgs: list[dict[str, str]] = []
-    if "thread_history" in includes and job_type != "chapter_summary":
+    if (
+        "thread_history" in includes
+        and job_type not in NO_HISTORY_JOBS
+    ):
         thread = db.get_or_create_thread(scope, chapter_id)
-        cap = history_cap(scope)
+        cap = history_cap(scope, job_type)
         history_msgs = db.list_messages(thread["id"], limit=cap)
         used.append("thread_history")
 
     history_tokens = sum(estimate_tokens(m["content"]) for m in history_msgs)
-    draft_tokens = estimate_tokens(slices.get("draft"))
+    draft_tokens = estimate_tokens(slices.get("segment_prose"))
     meter = build_meter(
         pack_tokens=pack_tokens,
         history_tokens=history_tokens,
@@ -502,9 +523,10 @@ def compile_pack(
         draft_tokens=draft_tokens,
     )
 
-    # Truncate oldest history if over window
     while history_msgs and (
-        pack_tokens + sum(estimate_tokens(m["content"]) for m in history_msgs) + meter.reserve
+        pack_tokens
+        + sum(estimate_tokens(m["content"]) for m in history_msgs)
+        + meter.reserve
         > meter.num_ctx
     ):
         history_msgs = history_msgs[1:]
@@ -522,7 +544,10 @@ def compile_pack(
             "role": "user",
             "content": "## Context pack\n\n" + "\n".join(context_parts),
         },
-        {"role": "assistant", "content": "Understood. I will stay in scope and use this pack."},
+        {
+            "role": "assistant",
+            "content": "Understood. I will stay in scope and use this pack.",
+        },
     ]
     for m in history_msgs:
         messages.append({"role": m["role"], "content": m["content"]})

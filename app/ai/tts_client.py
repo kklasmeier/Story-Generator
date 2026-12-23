@@ -23,7 +23,9 @@ class TtsClient:
         self.base_url = (base_url or config.TTS_BASE_URL).rstrip("/")
         self.voice = voice or getattr(config, "TTS_VOICE", "af_bella")
         self.model = getattr(config, "TTS_MODEL", "kokoro")
-        self.timeout = httpx.Timeout(300.0, connect=8.0)
+        # Long manuscripts: keep connect tight; allow long idle between streamed chunks.
+        # Chunked client requests keep each stream short; read still allows slow synth.
+        self.timeout = httpx.Timeout(None, connect=8.0, read=300.0, write=60.0)
 
     async def ping(self) -> bool:
         try:

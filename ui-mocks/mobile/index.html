@@ -1,0 +1,1290 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Story Builder — Mobile UX Mock</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=Source+Serif+4:opsz,wght@8..60,400;8..60,600;8..60,700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="mobile.css" />
+</head>
+<body>
+  <nav class="reviewer" id="reviewer" aria-label="Mock screen switcher">
+    <h1>Mobile mocks</h1>
+  </nav>
+
+  <div class="page">
+    <div class="page-intro">
+      <h2>Story Builder — phone</h2>
+      <p>Form primary + <strong>Chat chip</strong> → draggable sheet. Lock under More. Tap through at ~390px.</p>
+    </div>
+
+    <div class="phone" id="phone" aria-label="Phone mock">
+      <div class="phone-notch">9:41 · Story Builder</div>
+
+      <!-- ========== A Story list ========== -->
+      <section class="screen vault-mode active" data-screen="A" aria-label="Story list">
+        <div class="topbar">
+          <div>
+            <div class="brand">Story Builder</div>
+            <div class="brand-sub">Local · Encrypted · One writer</div>
+          </div>
+          <div class="topbar-actions">
+            <button class="btn" data-go="J">Settings</button>
+          </div>
+        </div>
+        <div class="body vault">
+          <p class="lede">Stories stay locked until you enter a password. Titles stay hidden while locked.</p>
+          <button class="btn primary lg" data-go="C">+ New story</button>
+          <div class="story-list" style="margin-top:0.85rem">
+            <article class="story-card">
+              <div class="lock-label"><span aria-hidden="true">▣</span> Locked</div>
+              <h3>Locked story</h3>
+              <div class="meta">Updated Dec 14</div>
+              <div class="btn-row">
+                <button class="btn primary" data-go="B">Unlock</button>
+                <button class="btn warn" data-open="mDelete">Delete…</button>
+              </div>
+            </article>
+            <article class="story-card">
+              <div class="lock-label"><span aria-hidden="true">▣</span> Locked</div>
+              <h3>Locked story</h3>
+              <div class="meta">Updated Dec 10</div>
+              <div class="btn-row">
+                <button class="btn primary" data-go="B">Unlock</button>
+                <button class="btn warn" data-open="mDelete">Delete…</button>
+              </div>
+            </article>
+          </div>
+          <button class="btn" style="margin-top:0.75rem" data-toggle="inactiveA">Show inactive (1)</button>
+          <div class="optional" id="inactiveA">
+            <div class="optional-label">Inactive · stays encrypted</div>
+            <strong>Locked story</strong>
+            <div class="meta">Dec 9 · nothing erased</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- A2 Empty -->
+      <section class="screen vault-mode" data-screen="A2" aria-label="Empty story list">
+        <div class="topbar">
+          <div>
+            <div class="brand">Story Builder</div>
+            <div class="brand-sub">Local · Encrypted</div>
+          </div>
+          <button class="btn" data-go="J">Settings</button>
+        </div>
+        <div class="body vault">
+          <button class="btn primary lg" data-go="C">+ New story</button>
+          <div class="empty-state">
+            <h3>No stories yet</h3>
+            <p class="note">Create a story and choose its password. If you forget it, the story cannot be recovered.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- B Unlock -->
+      <section class="screen vault-mode" data-screen="B" aria-label="Unlock">
+        <div class="topbar">
+          <div class="brand">Unlock</div>
+          <button class="btn" data-go="A">Cancel</button>
+        </div>
+        <div class="body vault">
+          <p class="lede">Password required before chat or fields appear.</p>
+          <div class="field"><label for="pw1">Password</label><input id="pw1" class="field-input" type="password" value="••••••••••••" /></div>
+          <div class="btn-row stack">
+            <button class="btn primary lg" data-go="E">Unlock</button>
+            <button class="btn lg" data-go="B2">Demo wrong password →</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- B2 Wrong password -->
+      <section class="screen vault-mode" data-screen="B2" aria-label="Wrong password">
+        <div class="topbar">
+          <div class="brand">Unlock</div>
+          <button class="btn" data-go="A">Cancel</button>
+        </div>
+        <div class="body vault">
+          <div class="field">
+            <label for="pw2">Password</label>
+            <input id="pw2" class="field-input" type="password" value="••••••••" style="border-color:var(--warn)" aria-invalid="true" />
+          </div>
+          <p style="color:var(--warn);font-size:0.84rem;margin:0 0 0.85rem">Wrong password. Nothing was opened. There is no password reset.</p>
+          <button class="btn primary lg" data-go="B">Try again</button>
+        </div>
+      </section>
+
+      <!-- C New story -->
+      <section class="screen vault-mode" data-screen="C" aria-label="New story">
+        <div class="topbar">
+          <div class="brand">New story</div>
+          <button class="btn" data-go="A">Cancel</button>
+        </div>
+        <div class="body vault">
+          <div class="banner-warn"><strong>Unrecoverable by design.</strong> If you forget this password, the story is gone forever. No reset, no cloud recovery.</div>
+          <div class="field"><label>Optional list label (encrypted)</label><input class="field-input" value="The Red Ledger" /></div>
+          <div class="field"><label>Password</label><input class="field-input" type="password" value="••••••••••••" /></div>
+          <div class="field"><label>Confirm password</label><input class="field-input" type="password" value="••••••••••••" /></div>
+          <button class="btn primary lg" data-go="E">Create &amp; continue</button>
+          <button class="btn lg" style="margin-top:0.4rem" data-go="C2">Demo password mismatch →</button>
+        </div>
+      </section>
+
+      <!-- C2 Password mismatch -->
+      <section class="screen vault-mode" data-screen="C2" aria-label="Password mismatch">
+        <div class="topbar">
+          <div class="brand">New story</div>
+          <button class="btn" data-go="A">Cancel</button>
+        </div>
+        <div class="body vault">
+          <div class="banner-warn"><strong>Unrecoverable by design.</strong> If you forget this password, the story is gone forever.</div>
+          <div class="field"><label>Optional list label (encrypted)</label><input class="field-input" value="The Red Ledger" /></div>
+          <div class="field"><label>Password</label><input class="field-input" type="password" value="••••••••••••" /></div>
+          <div class="field">
+            <label for="pwConfirmBad">Confirm password</label>
+            <input id="pwConfirmBad" class="field-input" type="password" value="••••••••" style="border-color:var(--warn)" aria-invalid="true" />
+          </div>
+          <p style="color:var(--warn);font-size:0.84rem;margin:0 0 0.85rem">Passwords don’t match. Create stays disabled until they match.</p>
+          <button class="btn primary lg" disabled>Create &amp; continue</button>
+          <button class="btn lg" style="margin-top:0.4rem" data-go="C">Back</button>
+        </div>
+      </section>
+
+      <!-- E Intake -->
+      <section class="screen" data-screen="E" data-chat-scope="Intake" aria-label="Intake">
+        <div class="topbar">
+          <div style="min-width:0">
+            <div class="brand">The Red Ledger</div>
+            <div class="brand-sub">Intake</div>
+          </div>
+          <div class="topbar-actions">
+            <span class="save-state"><span class="dot"></span> Saved</span>
+          </div>
+        </div>
+        <div class="body">
+          <p class="next-cue">Hand-fill or chat → Apply — either is fine. <strong>Save canon</strong>, then <a href="#" data-go="F">Cast</a>.</p>
+          <div class="field">
+            <label>Working title</label>
+            <input class="field-input" value="The Red Ledger" />
+          </div>
+          <div class="field">
+            <div class="field-label-row">
+              <label style="margin:0">Logline</label>
+              <button type="button" class="expand-chip" data-expand="Logline">Expand</button>
+            </div>
+            <div class="rich" contenteditable="true" spellcheck="true" style="min-height:7rem">A forger must steal proof her brother was framed before the archive rewrites him out of existence.</div>
+          </div>
+          <div class="field">
+            <label>Tone</label>
+            <input class="field-input" value="Grim, restrained, intimate" />
+          </div>
+          <div class="field">
+            <label>Rating</label>
+            <select class="field-input"><option>PG</option><option selected>PG-13</option><option>R</option><option>Explicit</option></select>
+          </div>
+          <div class="toast"><span>Applied 4 fields from chat.</span><span><button class="btn">Undo</button> <button class="btn">Dismiss</button></span></div>
+          <button class="btn primary lg">Save canon</button>
+          <p class="note" style="margin-top:0.45rem">Autosave on edit · Save canon locks these four for AI packs.</p>
+        </div>
+      </section>
+
+      <!-- F Cast -->
+      <section class="screen" data-screen="F" data-chat-scope="Cast" aria-label="Cast">
+        <div class="topbar">
+          <div style="min-width:0">
+            <div class="brand">The Red Ledger</div>
+            <div class="brand-sub">Cast</div>
+          </div>
+          <div class="topbar-actions">
+            <span class="save-state"><span class="dot"></span> Saved</span>
+          </div>
+        </div>
+        <div class="body">
+          <p class="next-cue">Hand-fill or chat → Apply. Then <a href="#" data-go="G">Outline</a>.</p>
+          <button class="btn primary lg" type="button">+ Add</button>
+          <div class="cast-list" style="margin-top:0.65rem">
+            <button class="cast-item on" type="button"><span><strong>Mara Voss</strong><span class="role"> · Protagonist</span></span></button>
+            <button class="cast-item" type="button"><span><strong>Kael Rine</strong><span class="role"> · Ally?</span></span></button>
+            <button class="cast-item" type="button"><span><strong>The Archivist</strong><span class="role"> · Force</span></span></button>
+          </div>
+          <h3>Essentials — Mara Voss</h3>
+          <div class="field"><label>Name</label><input class="field-input" value="Mara Voss" /></div>
+          <div class="field"><label>Nicknames</label><input class="field-input" value="Mara" /></div>
+          <div class="field"><label>Role</label><input class="field-input" value="Protagonist" /></div>
+          <div class="field">
+            <div class="field-label-row">
+              <label style="margin:0">Personality</label>
+              <button type="button" class="expand-chip" data-expand="Personality">Expand</button>
+            </div>
+            <div class="rich" contenteditable="true" spellcheck="true" style="min-height:5rem">Spare, dry, rarely raises her voice; controlled in public.</div>
+          </div>
+          <div class="field">
+            <div class="field-label-row">
+              <label style="margin:0">Relationships</label>
+              <button type="button" class="expand-chip" data-expand="Relationships">Expand</button>
+            </div>
+            <div class="rich" contenteditable="true" spellcheck="true" style="min-height:5rem">Brother (erased) — driving wound. Kael — uneasy dependence. Archivist — institutional enemy.</div>
+          </div>
+          <button class="btn warn lg" data-open="mRemoveCast">Remove</button>
+          <p class="note">Edits autosave. Character evolution after chapters is on Continuity.</p>
+        </div>
+      </section>
+
+      <!-- G Outline -->
+      <section class="screen" data-screen="G" data-chat-scope="Outline" aria-label="Outline">
+        <div class="topbar">
+          <div style="min-width:0">
+            <div class="brand">The Red Ledger</div>
+            <div class="brand-sub">Outline</div>
+          </div>
+          <div class="topbar-actions">
+            <span class="save-state"><span class="dot"></span> Saved</span>
+          </div>
+        </div>
+        <div class="body">
+          <p class="next-cue">Partial lists OK. Open a chapter for beats &amp; segments. <strong>Saved</strong> = Save Chapter done.</p>
+          <button class="btn primary lg">+ Add chapter</button>
+          <p class="note" style="margin:0.55rem 0 0">Tap a title to expand fields.</p>
+
+          <article class="outline-card">
+            <div class="outline-head">
+              <button type="button" class="outline-toggle" aria-expanded="false"><span class="ms-chevron">▸</span> #1 Opening wound</button>
+              <span class="badge unlocked">Saved</span>
+              <button class="btn primary" data-go="H" data-hstep="plan" data-chapter="Chapter 1 · Opening wound">Open</button>
+            </div>
+            <div class="outline-body" hidden>
+              <div class="field"><label>Title</label><input class="field-input" value="Opening wound" /></div>
+              <div class="field"><label>Purpose</label><textarea class="field-input" rows="2" style="min-height:3rem;resize:vertical">Show the wound and why the ledger matters</textarea></div>
+              <div class="field"><label>Chapter summary (plan)</label><textarea class="field-input" rows="3" style="min-height:4rem;resize:vertical">Mara finds her brother erased; decides to steal proof; reaches out to Kael.</textarea></div>
+              <button class="btn">Refresh summary from prose…</button>
+              <div class="btn-row" style="margin-top:0.45rem">
+                <button class="btn" disabled>↑</button><button class="btn">↓</button>
+                <button class="btn warn" data-open="mDeleteChapter">Delete…</button>
+              </div>
+            </div>
+          </article>
+
+          <article class="outline-card">
+            <div class="outline-head">
+              <button type="button" class="outline-toggle" aria-expanded="false"><span class="ms-chevron">▸</span> #2 False credentials</button>
+              <span class="badge unlocked">Saved</span>
+              <button class="btn primary" data-go="H" data-hstep="plan" data-chapter="Chapter 2 · False credentials">Open</button>
+            </div>
+            <div class="outline-body" hidden>
+              <div class="field"><label>Title</label><input class="field-input" value="False credentials" /></div>
+              <div class="field"><label>Purpose</label><textarea class="field-input" rows="2" style="min-height:3rem;resize:vertical">Get her inside with Kael</textarea></div>
+              <div class="field"><label>Chapter summary (plan)</label><textarea class="field-input" rows="3" style="min-height:4rem;resize:vertical">Forged credentials; page 17 altered.</textarea></div>
+              <button class="btn">Refresh summary from prose…</button>
+            </div>
+          </article>
+
+          <article class="outline-card">
+            <div class="outline-head">
+              <button type="button" class="outline-toggle" aria-expanded="true"><span class="ms-chevron">▾</span> #3 The second page</button>
+              <span class="badge gap">Working</span>
+              <button class="btn primary" data-go="H" data-hstep="write" data-chapter="Chapter 3 · The second page">Open</button>
+            </div>
+            <div class="outline-body">
+              <div class="field"><label>Title</label><input class="field-input" value="The second page" /></div>
+              <div class="field"><label>Purpose</label><textarea class="field-input" rows="2" style="min-height:3rem;resize:vertical">Force a trust test with Kael</textarea></div>
+              <div class="field"><label>Chapter summary (plan)</label><textarea class="field-input" rows="3" style="min-height:4rem;resize:vertical">Night stacks; altered page; mentor near miss; trust Kael; he pockets a second page.</textarea></div>
+              <button class="btn">Refresh summary from prose…</button>
+              <div class="btn-row" style="margin-top:0.45rem">
+                <button class="btn">↑</button><button class="btn" disabled>↓</button>
+                <button class="btn warn" data-open="mDeleteChapter">Delete…</button>
+              </div>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <!-- H Chapter -->
+      <section class="screen chapter-mode" data-screen="H" data-chat-scope="Chapter 3 · beats" aria-label="Chapter workspace">
+        <div class="topbar">
+          <div style="min-width:0">
+            <div class="crumb"><button type="button" class="linkish" data-go="G" id="chapterBack">← Outline</button> · Ch 3</div>
+            <div class="brand" id="chapterTitle">The second page</div>
+          </div>
+          <div class="topbar-actions">
+            <span class="save-state saving"><span class="dot"></span> Saving…</span>
+          </div>
+        </div>
+        <div class="body">
+          <div class="stage-tabs" role="tablist">
+            <button class="on" data-hstep="plan" role="tab">1. Plan beats</button>
+            <button data-hstep="write" role="tab">2. Write</button>
+          </div>
+
+          <div class="hpanel on" data-hpanel="plan">
+            <p class="note">From chapter summary → chat proposes beats → Apply (or add by hand). Reorder = reading order.</p>
+            <p class="lede" style="margin-bottom:0.65rem"><strong>Summary:</strong> Night stacks; altered page; mentor near miss; trust Kael; second page.</p>
+            <button class="btn primary lg" style="margin-bottom:0.65rem">+ Add beat</button>
+
+            <article class="m-beat">
+              <div class="m-beat-head"><strong>1. False credentials in</strong>
+                <span class="list-actions"><button class="btn" disabled>↑</button><button class="btn">↓</button></span>
+              </div>
+              <textarea class="field-input" rows="2" style="min-height:3rem;resize:vertical">Enter under forged badges; wet paper smell; badge face-down until clerk looks away.</textarea>
+            </article>
+            <article class="m-beat">
+              <div class="m-beat-head"><strong>2. Page 17 altered</strong>
+                <span class="list-actions"><button class="btn">↑</button><button class="btn">↓</button></span>
+              </div>
+              <textarea class="field-input" rows="2" style="min-height:3rem;resize:vertical">Find page 17 rewritten; Kael watches the aisle.</textarea>
+            </article>
+            <article class="m-beat">
+              <div class="m-beat-head"><strong>3. Mentor nearby</strong>
+                <span class="list-actions"><button class="btn">↑</button><button class="btn">↓</button></span>
+              </div>
+              <textarea class="field-input" rows="2" style="min-height:3rem;resize:vertical">Mentor’s voice in next bay; freeze; near miss.</textarea>
+            </article>
+            <article class="m-beat">
+              <div class="m-beat-head"><strong>4. Trust Kael</strong>
+                <span class="list-actions"><button class="btn">↑</button><button class="btn">↓</button></span>
+              </div>
+              <textarea class="field-input" rows="2" style="min-height:3rem;resize:vertical">Spoken decision to trust him — with cost.</textarea>
+            </article>
+            <article class="m-beat">
+              <div class="m-beat-head"><strong>5. Second page</strong>
+                <span class="list-actions"><button class="btn">↑</button><button class="btn" disabled>↓</button></span>
+              </div>
+              <textarea class="field-input" rows="2" style="min-height:3rem;resize:vertical">Kael pockets a second page she doesn’t see.</textarea>
+            </article>
+            <div class="toast"><span>Applied 5 beats.</span><span><button class="btn">Undo</button> <button class="btn">Dismiss</button></span></div>
+            <button class="btn primary lg" data-hstep="write">Next: Write segments →</button>
+          </div>
+
+          <div class="hpanel" data-hpanel="write">
+            <div class="beat-strip" role="tablist" aria-label="Beats">
+              <button type="button" class="beat-chip" data-beat-pick="1"><span class="n">1</span><span class="st done">✓</span></button>
+              <button type="button" class="beat-chip" data-beat-pick="2"><span class="n">2</span><span class="st done">✓</span></button>
+              <button type="button" class="beat-chip on" data-beat-pick="3"><span class="n">3</span><span class="st">now</span></button>
+              <button type="button" class="beat-chip" data-beat-pick="4"><span class="n">4</span></button>
+              <button type="button" class="beat-chip" data-beat-pick="5"><span class="n">5</span></button>
+            </div>
+            <div class="beat-context">
+              <strong>3. Mentor nearby</strong>
+              <p class="note" style="margin:0.25rem 0 0">Mentor’s voice in next bay; freeze; near miss.</p>
+            </div>
+            <div class="field">
+              <div class="field-label-row">
+                <label style="margin:0">Segment prose</label>
+                <button type="button" class="expand-chip" data-expand="Segment prose">Expand</button>
+              </div>
+              <div class="rich prose-draft segment-prose" contenteditable="true" spellcheck="true" data-placeholder="Writing for this beat…"></div>
+            </div>
+            <div class="seg-actions-m">
+              <button class="btn primary lg">Draft with AI</button>
+              <button class="btn">Keep going</button>
+              <button class="btn">Paste my writing…</button>
+            </div>
+            <p class="note">Fresh draft · continue if stopped · or paste your own.</p>
+
+            <details class="summary-fold" id="mBeatSummaryFold">
+              <summary>
+                <span class="summary-fold-title"><span class="summary-fold-chevron">▸</span> Beat summary</span>
+                <span class="badge gap" data-summary-status>Not done</span>
+              </summary>
+              <div class="summary-fold-body">
+                <textarea class="field-input summary-fold-text" id="mBeatSummaryText" rows="4" placeholder="Short recall after you draft…"></textarea>
+                <button type="button" class="btn primary" id="mBtnSummarize" style="margin-top:0.45rem">Summarize (AI)</button>
+              </div>
+            </details>
+
+            <div class="sticky-tools">
+              <div class="write-primary">
+                <button class="btn primary lg" data-open="mContApply">Save Chapter</button>
+                <div class="write-menu-wrap">
+                  <button type="button" class="btn icon" id="writeMoreBtn" aria-expanded="false" aria-haspopup="true" title="More">···</button>
+                  <div class="write-menu" id="writeMoreMenu" role="menu">
+                    <button type="button" role="menuitem">Read aloud</button>
+                    <button type="button" role="menuitem">Preview chapter</button>
+                    <button type="button" role="menuitem" data-open="mVersions">Versions…</button>
+                    <button type="button" role="menuitem" data-go="G">Cancel</button>
+                    <button type="button" role="menuitem" data-hstep="plan">Edit plan beats</button>
+                  </div>
+                </div>
+              </div>
+              <p class="note" style="margin:0.35rem 0 0">→ Manuscript · Continuity</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- K Manuscript -->
+      <section class="screen no-chat-ui" data-screen="K" aria-label="Manuscript">
+        <div class="topbar">
+          <div style="min-width:0">
+            <div class="brand">The Red Ledger</div>
+            <div class="brand-sub">Manuscript</div>
+          </div>
+          <div class="topbar-actions">
+            <span class="save-state"><span class="dot"></span> Saved</span>
+          </div>
+        </div>
+        <div class="body no-chat">
+          <div class="mode-toggle" role="group" aria-label="Read mode">
+            <button type="button" class="on" data-go="K">Chapters</button>
+            <button type="button" data-go="K2">Full story</button>
+          </div>
+          <p class="lede">Saved chapters only (after Save Chapter). Working segments stay in Chapter. No chat.</p>
+          <button class="btn lg" data-go="K3">+ Add existing chapter</button>
+
+          <article class="ms-chapter" style="margin-top:0.75rem">
+            <button type="button" class="ms-head" data-ms-toggle>
+              <div class="ms-title-row"><span class="ms-chevron">▸</span> Chapter 1 — Opening wound</div>
+            </button>
+            <div class="ms-preview">Mara wakes to find her brother erased from the civic index…</div>
+            <div class="ms-prose">
+              <p>The first rain of the season found Mara already awake, counting the lies she would need by noon. Her brother’s name had left the civic index overnight — not deleted with a flourish, just quietly absent.</p>
+            </div>
+            <div class="ms-actions">
+              <button class="btn">Read aloud</button>
+              <button class="btn" data-go="H" data-hstep="write" data-from="K" data-chapter="Chapter 1 · Opening wound">Edit</button>
+            </div>
+          </article>
+
+          <article class="ms-chapter">
+            <button type="button" class="ms-head" data-ms-toggle>
+              <div class="ms-title-row"><span class="ms-chevron">▸</span> Chapter 2 — False credentials</div>
+            </button>
+            <div class="ms-preview">Kael slides a forged badge across the table…</div>
+            <div class="ms-prose">
+              <p>Kael’s smile arrived before he did. He slid a damp badge across the café table and said the archive preferred people who already looked like they belonged.</p>
+            </div>
+            <div class="ms-actions">
+              <button class="btn">Read aloud</button>
+              <button class="btn" data-go="H" data-hstep="write" data-from="K" data-chapter="Chapter 2 · False credentials">Edit</button>
+            </div>
+          </article>
+
+          <div class="gap-block">
+            <strong>Chapter 3 — The second page</strong>
+            <div class="note" style="margin:0.25rem 0 0.55rem">Working segments in Chapter — not in Manuscript until Save Chapter.</div>
+            <span class="badge gap">Working</span>
+            <div class="btn-row" style="margin-top:0.55rem">
+              <button class="btn primary" data-go="H" data-hstep="write" data-from="K" data-chapter="Chapter 3 · The second page">Open</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- K2 Full Story -->
+      <section class="screen no-chat-ui" data-screen="K2" aria-label="Full Story">
+        <div class="topbar">
+          <div style="min-width:0">
+            <div class="brand">The Red Ledger</div>
+            <div class="brand-sub">Full story · continuous</div>
+          </div>
+          <div class="topbar-actions">
+          </div>
+        </div>
+        <div class="body no-chat">
+          <div class="mode-toggle">
+            <button type="button" data-go="K">Chapters</button>
+            <button type="button" class="on" data-go="K2">Full story</button>
+          </div>
+          <div class="fs-toolbar">
+            <button type="button" class="btn primary" id="fsReadAloud">Read aloud</button>
+            <button type="button" class="btn" id="fsReadStop" hidden>Stop</button>
+          </div>
+          <p class="lede">Continuous read in outline order. Gaps omitted. Edit from Chapters view.</p>
+          <div class="toast gen" id="fsReadStatus" hidden>
+            <span>Speaking full story… · Stop anytime</span>
+            <button class="btn" type="button">Stop</button>
+          </div>
+          <div class="fullstory-prose">
+            <h3>Chapter 1 — Opening wound</h3>
+            <p>The first rain of the season found Mara already awake, counting the lies she would need by noon. Her brother’s name had left the civic index overnight — not deleted with a flourish, just quietly absent, as if he had never owed rent or blood.</p>
+            <h3>Chapter 2 — False credentials</h3>
+            <p>Kael’s smile arrived before he did. He slid a damp badge across the café table and said, without looking at it, that the archive preferred people who already looked like they belonged.</p>
+            <p class="note">Chapter 3 has no official prose yet — skipped in continuous read.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- K3 Import -->
+      <section class="screen no-chat-ui" data-screen="K3" aria-label="Import chapter">
+        <div class="topbar">
+          <div style="min-width:0">
+            <div class="crumb"><button type="button" class="linkish" data-go="K">← Manuscript</button></div>
+            <div class="brand">Add existing</div>
+          </div>
+          <button class="btn" data-go="K">Cancel</button>
+        </div>
+        <div class="body no-chat">
+          <p class="lede">Paste prose written elsewhere. Creates outline row + official manuscript text.</p>
+          <div class="field"><label>Insert position</label><select class="field-input"><option>At end</option><option>Before chapter 1</option><option>Between 1 and 2</option></select></div>
+          <div class="field">
+            <div class="field-label-row">
+              <label style="margin:0">Title</label>
+              <button type="button" class="expand-chip" data-expand="Import title">Expand</button>
+            </div>
+            <input class="field-input" value="Harbor prologue" />
+          </div>
+          <div class="field">
+            <div class="field-label-row">
+              <label style="margin:0">POV (optional)</label>
+              <button type="button" class="expand-chip" data-expand="Import POV">Expand</button>
+            </div>
+            <input class="field-input" value="Mara" />
+          </div>
+          <div class="field">
+            <div class="field-label-row">
+              <label style="margin:0">Pasted prose</label>
+              <button type="button" class="expand-chip" data-expand="Pasted chapter">Expand</button>
+            </div>
+            <div class="rich prose-draft" contenteditable="true" spellcheck="true">Paste chapter text here…</div>
+          </div>
+          <button class="btn primary lg" data-go="K">Save into Manuscript</button>
+        </div>
+      </section>
+
+      <!-- I Continuity -->
+      <section class="screen no-chat-ui" data-screen="I" aria-label="Continuity">
+        <div class="topbar">
+          <div style="min-width:0">
+            <div class="brand">The Red Ledger</div>
+            <div class="brand-sub">Continuity</div>
+          </div>
+          <div class="topbar-actions">
+            <span class="save-state"><span class="dot"></span> Saved</span>
+          </div>
+        </div>
+        <div class="body no-chat">
+          <p class="lede">No Continuity chat. One-shot after <strong>Save Chapter</strong>: notes + character evolution.</p>
+          <div class="gap-block" style="margin-bottom:0.75rem">
+            <p class="note" style="margin:0"><strong>Summaries live elsewhere</strong><br />
+            Per beat → Write · Beat summary<br />
+            Per chapter → Outline · chapter summary</p>
+          </div>
+          <div class="field">
+            <div class="field-label-row">
+              <label style="margin:0">Rolling notes</label>
+              <button type="button" class="expand-chip" data-expand="Rolling notes">Expand</button>
+            </div>
+            <div class="rich" contenteditable="true" spellcheck="true" style="min-height:7rem">• Brother erased from index<br />• Kael owes a debt inside the archive<br />• Page 17 altered; second page unknown to Mara (end Ch 2)</div>
+          </div>
+          <h3>Character evolution · as of Ch 2</h3>
+          <div class="evo-card"><strong>Mara Voss</strong><p class="note" style="margin:0.25rem 0 0">Controlled in public; more willing to use Kael; doesn’t know about a second page.</p></div>
+          <div class="evo-card"><strong>Kael Rine</strong><p class="note" style="margin:0.25rem 0 0">Debt rising; positioned to skim a second page; loyalty unresolved.</p></div>
+          <div class="evo-card"><strong>The Archivist</strong><p class="note" style="margin:0.25rem 0 0">Institutional pressure unchanged.</p></div>
+        </div>
+      </section>
+
+      <!-- L AI log -->
+      <section class="screen no-chat-ui" data-screen="L" aria-label="AI log">
+        <div class="topbar">
+          <div style="min-width:0">
+            <div class="brand">The Red Ledger</div>
+            <div class="brand-sub">AI log · debug</div>
+          </div>
+        </div>
+        <div class="body no-chat">
+          <p class="lede">Encrypted interaction history. Visible only while unlocked. Not the primary writing path.</p>
+          <div class="field"><label>Thread</label><select class="field-input"><option>Chapter 3</option><option>Intake</option><option>Cast</option><option>Outline</option></select></div>
+          <table class="log-table">
+            <thead><tr><th>When</th><th>Job</th><th></th></tr></thead>
+            <tbody>
+              <tr><td>Dec 17 · 9:12</td><td>beats extract</td><td><button class="btn" data-toggle="pack1">Pack</button></td></tr>
+              <tr><td>Dec 17 · 9:14</td><td>draft</td><td><button class="btn">Pack</button></td></tr>
+            </tbody>
+          </table>
+          <div class="optional" id="pack1">
+            <div class="optional-label">Compiled pack (mock)</div>
+            <p class="note">system_role + canon blurb + scene card + beats… · Stopped · output limit on one call.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- J Settings -->
+      <section class="screen no-chat-ui" data-screen="J" aria-label="Settings">
+        <div class="topbar">
+          <div class="brand">Settings</div>
+          <button class="btn" data-go="A" id="settingsBack">Done</button>
+        </div>
+        <div class="body vault">
+          <h3>Appearance</h3>
+          <div class="field"><label>Theme</label>
+            <select class="field-input"><option>System</option><option selected>Light</option><option>Dark</option></select>
+          </div>
+          <h3>Ollama</h3>
+          <div class="field"><label>Ollama base URL</label><input class="field-input" value="http://192.168.1.29:11434" /></div>
+          <div class="field"><label>Model</label>
+            <select class="field-input"><option selected>magmell-12b</option><option>rocinante-12b</option><option>qwen2.5:32b</option></select>
+          </div>
+          <button class="btn" style="margin-bottom:0.65rem">Refresh models</button>
+          <div class="field"><label class="check-row" style="display:flex;gap:0.45rem;align-items:center"><input type="checkbox" /> Model thinking</label></div>
+          <div class="field"><label class="check-row" style="display:flex;gap:0.45rem;align-items:center"><input type="checkbox" /> Self-review after prose</label></div>
+          <h3>Read aloud</h3>
+          <div class="field"><label>Kokoro TTS base URL</label><input class="field-input" value="http://192.168.1.29:8880" /></div>
+          <button class="btn" style="margin-bottom:0.65rem">Test TTS</button>
+          <h3>Session lock</h3>
+          <div class="field"><label class="check-row" style="display:flex;gap:0.45rem;align-items:center"><input type="checkbox" checked /> Idle auto-lock</label></div>
+          <div class="field"><label>Lock after (minutes)</label><input class="field-input" type="number" value="30" /></div>
+          <div class="btn-row" style="margin-top:0.75rem">
+            <button class="btn primary lg">Save</button>
+            <button class="btn">Test Ollama</button>
+          </div>
+          <button class="btn" data-open="mIdle" style="margin-top:0.5rem">Preview idle warning</button>
+        </div>
+      </section>
+
+      <!-- W Lock confirm / locked return -->
+      <section class="screen vault-mode" data-screen="W" aria-label="Locked">
+        <div class="topbar">
+          <div class="brand">Story Builder</div>
+        </div>
+        <div class="body vault">
+          <div class="empty-state">
+            <h3>Story locked</h3>
+            <p class="note">Decrypted session cleared. Saved work kept. Unlock again to continue.</p>
+            <div class="btn-row stack" style="margin-top:1rem">
+              <button class="btn primary lg" data-go="B">Unlock</button>
+              <button class="btn lg" data-go="A">Story list</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Shared shell chrome: tabbar + Chat chip -->
+      <nav class="tabbar" id="tabbar" aria-label="Primary">
+        <button type="button" data-tab="E" class="on"><span class="ico" aria-hidden="true">◇</span>Intake</button>
+        <button type="button" data-tab="F"><span class="ico" aria-hidden="true">◎</span>Cast</button>
+        <button type="button" data-tab="G"><span class="ico" aria-hidden="true">≡</span>Outline</button>
+        <button type="button" data-tab="K"><span class="ico" aria-hidden="true">¶</span>Manuscript</button>
+        <button type="button" data-open="mMore"><span class="ico" aria-hidden="true">···</span>More</button>
+      </nav>
+
+      <button type="button" class="chat-chip" id="chatChip" data-open-chat aria-label="Open AI chat">
+        <span class="chip-scope">Scope: <strong id="dockScope">Intake</strong></span>
+        <span class="chip-ico" aria-hidden="true">◇</span>
+        Chat
+      </button>
+
+      <!-- Chat sheet -->
+      <div class="sheet-scrim" id="chatScrim" data-close-chat></div>
+      <aside class="chat-sheet" id="chatSheet" aria-label="AI chat sheet">
+        <div class="sheet-grab" id="chatGrab" title="Drag to resize">
+          <div class="sheet-handle" aria-hidden="true"></div>
+          <div class="chat-sheet-head">
+            <div>
+              <span>Scope: <strong id="sheetScope">Intake</strong></span>
+              <span class="sheet-hint">Drag handle to resize · remembers next open</span>
+            </div>
+            <button type="button" class="btn" data-close-chat>Done</button>
+          </div>
+        </div>
+        <div class="chat-log" id="chatLog">
+          <div class="bubble you"><span class="who">You</span> Literary thriller, coastal city, sister tries to clear a framed brother…</div>
+          <div class="bubble ai"><span class="who">AI</span> I’ll fill essentials on the form — edit anything, then Save canon when it feels stable.</div>
+        </div>
+        <div class="chat-compose">
+          <div class="ai-status" id="aiStatus" hidden>
+            <span>Loading model on PC… 0:24</span>
+            <button class="btn">Stop</button>
+          </div>
+          <div class="compose-row">
+            <div class="compose-input" contenteditable="true" spellcheck="true" id="composeBox">Message…</div>
+            <button class="btn primary" id="sendDemo">Send</button>
+          </div>
+          <button class="btn primary lg" id="applyBtn">Apply to form</button>
+          <div class="meter">
+            <div class="meter-bar"><span style="width:28%"></span></div>
+            <span>● Pack ~920 / 8,192 · OK</span>
+          </div>
+        </div>
+      </aside>
+
+      <!-- Expand field overlay -->
+      <div class="expand-overlay" id="expandOverlay">
+        <header>
+          <strong id="expandTitle">Expand</strong>
+          <div style="display:flex;gap:0.35rem">
+            <button class="btn" id="expandCancel">Cancel</button>
+            <button class="btn primary" id="expandDone">Done</button>
+          </div>
+        </header>
+        <div class="body-pad">
+          <div class="rich" id="expandBody" contenteditable="true" spellcheck="true"></div>
+        </div>
+      </div>
+
+      <!-- Modals -->
+      <div class="layer" id="mDelete">
+        <div class="modal" role="dialog">
+          <h2>Move story to inactive?</h2>
+          <p>It leaves this list. Nothing is erased. Stays encrypted. Reactivate later.</p>
+          <div class="actions">
+            <button class="btn warn" data-close>Move to inactive</button>
+            <button class="btn" data-close>Cancel</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="layer" id="mRemoveCast">
+        <div class="modal" role="dialog">
+          <h2>Remove Mara?</h2>
+          <p>They leave the cast. You can add them again later.</p>
+          <div class="actions">
+            <button class="btn warn" data-close>Remove</button>
+            <button class="btn" data-close>Cancel</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="layer" id="mDelCh">
+        <div class="modal" role="dialog">
+          <h2>Delete this chapter?</h2>
+          <p>Removes outline row, manuscript prose, and continuity summary. Remaining chapters renumber.</p>
+          <div class="actions">
+            <button class="btn warn" data-close>Delete chapter</button>
+            <button class="btn" data-close>Cancel</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="layer" id="mIdle">
+        <div class="modal" role="dialog">
+          <h2>Still there?</h2>
+          <p>Idle lock in about 2 minutes. Saved work is kept. Unlock will be required after lock.</p>
+          <div class="actions">
+            <button class="btn primary" data-close>Stay unlocked</button>
+            <button class="btn warn" data-go="W" data-close>Lock now</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="layer" id="mMore">
+        <div class="modal more-sheet" role="dialog">
+          <h2>More</h2>
+          <div class="more-list">
+            <button type="button" data-go="I" data-close>Continuity<span>Notes + evolution · no chat</span></button>
+            <button type="button" data-go="L" data-close>AI log<span>Debug packs · unlocked only</span></button>
+            <button type="button" data-go="J" data-close>Settings<span>Theme · Ollama · idle · TTS</span></button>
+            <button type="button" data-go="W" data-close>Lock story<span>Clears decrypted session — only place to lock</span></button>
+          </div>
+          <div class="actions" style="margin-top:0.65rem">
+            <button class="btn" data-close>Close</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="layer" id="mRewrite">
+        <div class="modal" role="dialog">
+          <h2>Rewrite selection</h2>
+          <p>In Edit mode, select text, describe the change, apply. Mark stays yellow until undo/clear.</p>
+          <div class="field">
+            <div class="field-label-row">
+              <label style="margin:0">Feedback</label>
+              <button type="button" class="expand-chip" data-expand="Rewrite feedback">Expand</button>
+            </div>
+            <textarea class="field-input" rows="3">Make this quieter — she thinks it, doesn’t almost say it.</textarea>
+          </div>
+          <div class="actions">
+            <button class="btn primary" data-close>Apply rewrite</button>
+            <button class="btn" data-close>Cancel</button>
+          </div>
+        </div>
+      </div>
+
+
+      <div class="layer" id="mContApply">
+        <div class="sheet-modal" role="dialog" aria-labelledby="mContTitle">
+          <h2 id="mContTitle">Continuity after Save Chapter</h2>
+          <p class="note">Chapter is in Manuscript. One-shot proposal:</p>
+          <ul class="note" style="padding-left:1.1rem">
+            <li>Update rolling notes</li>
+            <li>Character evolution as of end of Ch 3</li>
+          </ul>
+          <div class="btn-row">
+            <button class="btn primary lg" data-close data-go="I">Apply &amp; open Continuity</button>
+            <button class="btn" data-close data-go="K">Skip</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="layer" id="mVersions">
+        <div class="modal" role="dialog">
+          <h2>Older versions</h2>
+          <p class="note">Restore into draft only. Manuscript unchanged until Save Chapter.</p>
+          <div class="story-list">
+            <article class="story-card">
+              <strong>Official</strong>
+              <div class="meta">Dec 16 · after Save chapter</div>
+              <button class="btn" style="margin-top:0.45rem">Read</button>
+            </article>
+            <article class="story-card">
+              <strong>Draft checkpoint</strong>
+              <div class="meta">Dec 17 · before rewrite</div>
+              <button class="btn primary" style="margin-top:0.45rem" data-open="mRestore">Restore into draft…</button>
+            </article>
+          </div>
+          <div class="actions" style="margin-top:0.65rem">
+            <button class="btn" data-close>Close</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="layer center" id="mRestore">
+        <div class="modal" role="dialog">
+          <h2>Restore into draft?</h2>
+          <p>Current draft is checkpointed first. Manuscript stays as-is until you Save chapter.</p>
+          <div class="actions">
+            <button class="btn primary" data-close>Restore</button>
+            <button class="btn" data-close>Cancel</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      const screens = [
+        { id: "A", label: "A List" },
+        { id: "A2", label: "A2 Empty" },
+        { id: "B", label: "B Unlock" },
+        { id: "B2", label: "B2 Fail" },
+        { id: "C", label: "C New" },
+        { id: "C2", label: "C2 Mismatch" },
+        { id: "E", label: "E Intake" },
+        { id: "F", label: "F Cast" },
+        { id: "G", label: "G Outline" },
+        { id: "H", label: "H Chapter" },
+        { id: "K", label: "K Manuscript" },
+        { id: "K2", label: "K2 Full" },
+        { id: "K3", label: "K3 Import" },
+        { id: "I", label: "I Continuity" },
+        { id: "L", label: "L AI log" },
+        { id: "J", label: "J Settings" },
+        { id: "W", label: "W Lock" },
+      ];
+
+      const reviewer = document.getElementById("reviewer");
+      screens.forEach((s) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.textContent = s.label;
+        b.dataset.go = s.id;
+        if (s.id === "A") b.classList.add("active");
+        reviewer.appendChild(b);
+      });
+      const hint = document.createElement("span");
+      hint.className = "hint";
+      hint.textContent = "Happy path: B → E → F → G → H (Plan→Write) → Save Chapter → K";
+      reviewer.appendChild(hint);
+
+      const chatByScope = {
+        Intake: {
+          apply: "Apply to form",
+          hint: "Tap to talk · Apply into fields",
+          log: [
+            ["you", "Literary thriller, coastal city, sister tries to clear a framed brother…"],
+            ["ai", "I’ll fill essentials on the form — edit anything, then Save canon when it feels stable."],
+          ],
+        },
+        Cast: {
+          apply: "Apply to selected character",
+          hint: "Describe people · Apply to sheet",
+          log: [
+            ["you", "Help me invent a morally gray fixer…"],
+            ["ai", "Essentials are on the sheet — apply or type over them."],
+          ],
+        },
+        Outline: {
+          apply: "Apply chapter suggestions",
+          hint: "Structure · Apply to chapter list",
+          log: [
+            ["you", "Twelve chapters, midpoint betrayal…"],
+            ["ai", "I’ll propose title / purpose / chapter summary — you edit the list."],
+          ],
+        },
+        "Chapter 3 · beats": {
+          apply: "Apply beats to list",
+          hint: "Beat plan · then Apply",
+          log: [
+            ["you", "From the chapter summary: night stacks, mentor near miss, second page…"],
+            ["ai", "Proposed 5 ordered beats. Apply, then Write segments."],
+          ],
+        },
+      };
+
+      let chapterReturn = "G";
+      let unlocked = false;
+      const phone = document.getElementById("phone");
+      const expandOverlay = document.getElementById("expandOverlay");
+
+      function setChatScope(scope) {
+        const cfg = chatByScope[scope] || chatByScope.Intake;
+        document.getElementById("dockScope").textContent = scope;
+        document.getElementById("sheetScope").textContent = scope;
+        document.getElementById("applyBtn").textContent = cfg.apply;
+        const log = document.getElementById("chatLog");
+        log.innerHTML = cfg.log
+          .map(([who, text]) => `<div class="bubble ${who}"><span class="who">${who === "you" ? "You" : "AI"}</span>${text}</div>`)
+          .join("");
+      }
+
+      function syncChrome(id, screen) {
+        const vaultOnly = ["A", "A2", "B", "B2", "C", "C2", "W"].includes(id) || (id === "J" && !unlocked);
+        const vault = vaultOnly;
+        const chapter = screen.classList.contains("chapter-mode");
+        const noChat = screen.classList.contains("no-chat-ui") || vault || id === "J";
+
+        phone.classList.toggle("vault-mode", vault);
+        phone.classList.toggle("chapter-mode", chapter);
+        phone.classList.toggle("no-chat-ui", noChat);
+
+        document.querySelectorAll("#tabbar button[data-tab]").forEach((b) => {
+          const onMs = (id === "K2" || id === "K3") && b.dataset.tab === "K";
+          b.classList.toggle("on", b.dataset.tab === id || onMs);
+        });
+        if (["I", "L", "J"].includes(id)) {
+          document.querySelectorAll("#tabbar button[data-tab]").forEach((b) => b.classList.remove("on"));
+        }
+      }
+
+      function go(id, opts = {}) {
+        document.querySelectorAll(".screen").forEach((s) => s.classList.remove("active"));
+        const screen = document.querySelector(`.screen[data-screen="${id}"]`);
+        if (!screen) return;
+        screen.classList.add("active");
+        document.querySelectorAll(".reviewer button[data-go]").forEach((b) => {
+          b.classList.toggle("active", b.dataset.go === id);
+        });
+        closeChat();
+        document.querySelectorAll(".layer.open").forEach((l) => l.classList.remove("open"));
+
+        if (["E", "F", "G", "H", "K", "K2", "K3", "I", "L"].includes(id)) unlocked = true;
+        if (["A", "A2", "B", "B2", "C", "C2", "W"].includes(id)) unlocked = false;
+
+        const scope = screen.dataset.chatScope;
+        if (scope) setChatScope(scope);
+
+        if (id === "H") {
+          const step = opts.hstep || "plan";
+          setChapterStep(step);
+          if (opts.chapter) {
+            const title = opts.chapter.split(" · ").pop() || opts.chapter;
+            document.getElementById("chapterTitle").textContent = title;
+            const chLabel = opts.chapter.split(" · ")[0] || "Chapter";
+            document.getElementById("sheetScope").textContent = chLabel;
+            document.getElementById("dockScope").textContent = chLabel;
+          }
+          if (opts.from) chapterReturn = opts.from;
+          document.getElementById("chapterBack").dataset.go = chapterReturn;
+          document.getElementById("chapterBack").textContent =
+            chapterReturn === "K" ? "← Manuscript" : "← Outline";
+        }
+
+        if (id === "J") {
+          const back = document.getElementById("settingsBack");
+          back.dataset.go = unlocked ? "E" : "A";
+          back.textContent = "Done";
+        }
+
+        syncChrome(id, screen);
+        const body = screen.querySelector(".body");
+        if (body) body.scrollTop = 0;
+      }
+
+      function setChapterStep(step) {
+        document.querySelectorAll("[data-hstep]").forEach((b) => {
+          if (b.closest(".stage-tabs") || b.matches("button[data-hstep]")) {
+            b.classList.toggle("on", b.dataset.hstep === step);
+          }
+        });
+        document.querySelectorAll("[data-hpanel]").forEach((p) => {
+          p.classList.toggle("on", p.dataset.hpanel === step);
+        });
+        const apply = document.getElementById("applyBtn");
+        setChatScope("Chapter 3 · beats");
+        apply.textContent = step === "write" ? "Apply revision to draft" : "Apply beats to list";
+      }
+
+      function syncBeatSummaryStatus() {
+        const fold = document.getElementById("mBeatSummaryFold");
+        const ta = document.getElementById("mBeatSummaryText");
+        const status = fold && fold.querySelector("[data-summary-status]");
+        if (!fold || !ta || !status) return;
+        const done = !!(ta.value || "").trim();
+        fold.classList.toggle("is-done", done);
+        status.textContent = done ? "Done" : "Not done";
+        status.classList.toggle("gap", !done);
+        status.classList.toggle("unlocked", done);
+      }
+
+      const chatSheet = document.getElementById("chatSheet");
+      const chatGrab = document.getElementById("chatGrab");
+      const CHAT_H_KEY = "sb-mobile-chat-height-px";
+      const CHAT_H_DEFAULT = 0.7; // of phone height
+      let chatHeightPx = null;
+
+      function phoneHeight() {
+        return phone.getBoundingClientRect().height || 844;
+      }
+      function clampChatHeight(px) {
+        const h = phoneHeight();
+        const min = Math.max(220, h * 0.28);
+        const max = h * 0.92;
+        return Math.min(max, Math.max(min, px));
+      }
+      function applyChatHeight(px) {
+        chatHeightPx = clampChatHeight(px);
+        chatSheet.style.height = `${chatHeightPx}px`;
+        try { sessionStorage.setItem(CHAT_H_KEY, String(chatHeightPx)); } catch (_) {}
+      }
+      function restoreChatHeight() {
+        let stored = null;
+        try { stored = sessionStorage.getItem(CHAT_H_KEY); } catch (_) {}
+        if (stored) applyChatHeight(parseFloat(stored));
+        else applyChatHeight(phoneHeight() * CHAT_H_DEFAULT);
+      }
+
+      function openChat() {
+        restoreChatHeight();
+        document.getElementById("chatScrim").classList.add("open");
+        chatSheet.classList.add("open");
+        phone.classList.add("chat-open");
+      }
+      function closeChat() {
+        document.getElementById("chatScrim").classList.remove("open");
+        chatSheet.classList.remove("open", "dragging");
+        phone.classList.remove("chat-open");
+        document.getElementById("writeMoreMenu")?.classList.remove("open");
+      }
+
+      /* Drag sheet height */
+      (function bindChatDrag() {
+        let startY = 0;
+        let startH = 0;
+        let dragging = false;
+
+        function onStart(clientY) {
+          dragging = true;
+          startY = clientY;
+          startH = chatSheet.getBoundingClientRect().height;
+          chatSheet.classList.add("dragging");
+        }
+        function onMove(clientY) {
+          if (!dragging) return;
+          // Drag up = taller sheet
+          applyChatHeight(startH + (startY - clientY));
+        }
+        function onEnd() {
+          if (!dragging) return;
+          dragging = false;
+          chatSheet.classList.remove("dragging");
+        }
+
+        chatGrab.addEventListener("pointerdown", (e) => {
+          if (e.target.closest("[data-close-chat]")) return;
+          e.preventDefault();
+          chatGrab.setPointerCapture(e.pointerId);
+          onStart(e.clientY);
+        });
+        chatGrab.addEventListener("pointermove", (e) => onMove(e.clientY));
+        chatGrab.addEventListener("pointerup", onEnd);
+        chatGrab.addEventListener("pointercancel", onEnd);
+      })();
+
+      document.body.addEventListener("click", (e) => {
+        const t = e.target.closest("[data-go]");
+        if (t) {
+          e.preventDefault();
+          const opts = {};
+          if (t.dataset.hstep) opts.hstep = t.dataset.hstep;
+          if (t.dataset.chapter) opts.chapter = t.dataset.chapter;
+          if (t.dataset.from) opts.from = t.dataset.from;
+          go(t.dataset.go, opts);
+          return;
+        }
+
+        const tab = e.target.closest("#tabbar [data-tab]");
+        if (tab) {
+          go(tab.dataset.tab);
+          return;
+        }
+
+        if (e.target.closest("[data-open-chat]")) {
+          openChat();
+          return;
+        }
+        if (e.target.closest("[data-close-chat]")) {
+          closeChat();
+          return;
+        }
+
+        const open = e.target.closest("[data-open]");
+        if (open) {
+          document.getElementById("writeMoreMenu")?.classList.remove("open");
+          const layer = document.getElementById(open.dataset.open);
+          if (layer) layer.classList.add("open");
+          return;
+        }
+        const closeBtn = e.target.closest("[data-close]");
+        if (closeBtn) {
+          const layer = closeBtn.closest(".layer");
+          if (layer) layer.classList.remove("open");
+          const next = closeBtn.getAttribute("data-go");
+          if (next) go(next, { hstep: closeBtn.dataset.hstep, chapter: closeBtn.dataset.chapter, from: closeBtn.dataset.from });
+          return;
+        }
+
+        const toggle = e.target.closest("[data-toggle]");
+        if (toggle) {
+          const key = toggle.dataset.toggle;
+          if (key === "opt-outline") {
+            document.querySelectorAll("[data-opt-outline]").forEach((el) => el.classList.toggle("open"));
+            return;
+          }
+          document.getElementById(key)?.classList.toggle("open");
+          return;
+        }
+
+        const outlineToggle = e.target.closest(".outline-toggle");
+        if (outlineToggle) {
+          const card = outlineToggle.closest(".outline-card");
+          const body = card?.querySelector(".outline-body");
+          if (!body) return;
+          const open = body.hasAttribute("hidden");
+          if (open) body.removeAttribute("hidden");
+          else body.setAttribute("hidden", "");
+          outlineToggle.setAttribute("aria-expanded", open ? "true" : "false");
+          const chev = outlineToggle.querySelector(".ms-chevron");
+          if (chev) chev.textContent = open ? "▾" : "▸";
+          return;
+        }
+
+        const beatPick = e.target.closest("[data-beat-pick]");
+        if (beatPick) {
+          const root = beatPick.closest(".hpanel") || document;
+          root.querySelectorAll("[data-beat-pick]").forEach((b) => b.classList.toggle("on", b === beatPick));
+          return;
+        }
+
+        if (e.target.closest("#mBtnSummarize")) {
+          const fold = document.getElementById("mBeatSummaryFold");
+          const ta = document.getElementById("mBeatSummaryText");
+          if (fold) fold.open = true;
+          if (ta) {
+            ta.value = "Near miss in the stacks: mentor’s voice in the next bay; Mara and Kael freeze, then slip deeper without being seen.";
+            ta.focus();
+          }
+          syncBeatSummaryStatus();
+          return;
+        }
+
+        const hstep = e.target.closest("[data-hstep]");
+        if (hstep && document.querySelector('.screen[data-screen="H"].active')) {
+          document.getElementById("writeMoreMenu")?.classList.remove("open");
+          setChapterStep(hstep.dataset.hstep);
+          return;
+        }
+
+        const ms = e.target.closest("[data-ms-toggle]");
+        if (ms) {
+          ms.closest(".ms-chapter")?.classList.toggle("open");
+          return;
+        }
+
+        const chToggle = e.target.closest("[data-ch-toggle]");
+        if (chToggle) {
+          chToggle.closest(".chapter-card")?.classList.toggle("open");
+          return;
+        }
+
+        if (e.target.id === "writeMoreBtn" || e.target.closest("#writeMoreBtn")) {
+          const menu = document.getElementById("writeMoreMenu");
+          const btn = document.getElementById("writeMoreBtn");
+          const open = menu.classList.toggle("open");
+          btn.setAttribute("aria-expanded", open ? "true" : "false");
+          return;
+        }
+        if (!e.target.closest(".write-menu-wrap")) {
+          document.getElementById("writeMoreMenu")?.classList.remove("open");
+        }
+
+        if (e.target.id === "fsReadAloud" || e.target.closest("#fsReadAloud")) {
+          const st = document.getElementById("fsReadStatus");
+          const stop = document.getElementById("fsReadStop");
+          st.hidden = false;
+          stop.hidden = false;
+          return;
+        }
+        if (e.target.id === "fsReadStop" || e.target.closest("#fsReadStatus .btn")) {
+          document.getElementById("fsReadStatus").hidden = true;
+          document.getElementById("fsReadStop").hidden = true;
+          return;
+        }
+
+        const draftMode = e.target.closest("[data-draft-mode]");
+        if (draftMode) {
+          draftMode.parentElement.querySelectorAll("button").forEach((b) => b.classList.remove("on"));
+          draftMode.classList.add("on");
+          const prose = document.getElementById("draftProse");
+          if (prose) prose.contentEditable = draftMode.dataset.draftMode === "edit" ? "true" : "false";
+          return;
+        }
+
+        const expand = e.target.closest("[data-expand]");
+        if (expand) {
+          const field = expand.closest(".field");
+          const src =
+            field?.querySelector(".rich, textarea.field-input, input.field-input") ||
+            null;
+          let text = "";
+          if (src) {
+            text = src.tagName === "INPUT" || src.tagName === "TEXTAREA"
+              ? src.value
+              : src.innerText;
+          }
+          document.getElementById("expandTitle").textContent = expand.dataset.expand;
+          const body = document.getElementById("expandBody");
+          body.textContent = text || "(Empty — type here in the full-screen editor.)";
+          body.dataset.expandSource = "1";
+          expandOverlay._src = src;
+          document.getElementById("expandOverlay").classList.add("open");
+          return;
+        }
+        if (e.target.id === "expandDone") {
+          const src = expandOverlay._src;
+          const body = document.getElementById("expandBody");
+          if (src) {
+            if (src.tagName === "INPUT" || src.tagName === "TEXTAREA") src.value = body.innerText;
+            else src.innerText = body.innerText;
+          }
+          document.getElementById("expandOverlay").classList.remove("open");
+          return;
+        }
+        if (e.target.id === "expandCancel") {
+          document.getElementById("expandOverlay").classList.remove("open");
+          return;
+        }
+
+        if (e.target.id === "sendDemo") {
+          const status = document.getElementById("aiStatus");
+          status.hidden = false;
+          status.querySelector("span").textContent = "Loading model on PC… 0:18";
+          setTimeout(() => {
+            status.querySelector("span").textContent = "Replying… 0:31";
+          }, 800);
+          return;
+        }
+      });
+
+      const mBeatSummaryText = document.getElementById("mBeatSummaryText");
+      if (mBeatSummaryText) {
+        mBeatSummaryText.addEventListener("input", syncBeatSummaryStatus);
+        syncBeatSummaryStatus();
+      }
+
+      setChatScope("Intake");
+      syncChrome("A", document.querySelector('.screen[data-screen="A"]'));
+    })();
+  </script>
+</body>
+</html>

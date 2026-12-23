@@ -1,4 +1,4 @@
-"""Chapter workspace: versions, Save chapter, import (Phase 3)."""
+"""Chapter workspace: versions, Save chapter, import (segment workflow)."""
 
 from __future__ import annotations
 
@@ -82,7 +82,9 @@ def list_versions(db: StoryDB, chapter_id: str) -> list[dict[str, Any]]:
     return out
 
 
-def get_version(db: StoryDB, chapter_id: str, version_id: str) -> Optional[dict[str, Any]]:
+def get_version(
+    db: StoryDB, chapter_id: str, version_id: str
+) -> Optional[dict[str, Any]]:
     row = db._conn.execute(
         """
         SELECT id, chapter_id, version_num, kind, created_at, prose_enc
@@ -100,23 +102,45 @@ def get_version(db: StoryDB, chapter_id: str, version_id: str) -> Optional[dict[
         "version_num": row["version_num"],
         "kind": row["kind"],
         "created_at": row["created_at"],
-        "prose": db._dec(row["prose_enc"], "chapter_versions", "prose_enc", vid) or "",
+        "prose": db._dec(row["prose_enc"], "chapter_versions", "prose_enc", vid)
+        or "",
     }
 
 
-def checkpoint_draft_if_nonempty(db: StoryDB, chapter_id: str) -> Optional[dict[str, Any]]:
-    draft = db.get_draft(chapter_id) or ""
-    if not draft.strip():
+def checkpoint_working_if_nonempty(
+    db: StoryDB, chapter_id: str
+) -> Optional[dict[str, Any]]:
+    prose = db.assemble_working_prose(chapter_id)
+    if not prose.strip():
         return None
-    return add_version(db, chapter_id, draft, kind="draft_checkpoint")
+    return add_version(db, chapter_id, prose, kind="draft_checkpoint")
 
 
-def restore_version(db: StoryDB, chapter_id: str, version_id: str) -> dict[str, Any]:
+# Alias for older call sites
+checkpoint_draft_if_nonempty = checkpoint_working_if_nonempty
+
+
+def restore_version(
+    db: StoryDB, chapter_id: str, version_id: str
+) -> dict[str, Any]:
+    """Restore a version into a single working beat (or create one)."""
     ver = get_version(db, chapter_id, version_id)
     if ver is None:
         raise ValueError("version not found")
-    checkpoint_draft_if_nonempty(db, chapter_id)
-    result = db.set_draft(chapter_id, ver["prose"])
+    checkpoint_working_if_nonempty(db, chapter_id)
+    beats = db.list_beats(chapter_id)
+    if beats:
+        # Put restored prose on first beat; clear others' prose to avoid dupes
+        db.update_beat(beats[0]["id"], {"prose": ver["prose"]})
+        for b in beats[1:]:
+            if (b.get("prose") or "").strip():
+                db.update_beat(b["id"], {"prose": ""})
+        target = beats[0]
+    else:
+        target = db.create_beat(
+            chapter_id,
+            {"label": "Restored", "brief": "", "prose": ver["prose"]},
+        )
     ops_log(
         event="version",
         msg="chapter_saved",
@@ -124,11 +148,10 @@ def restore_version(db: StoryDB, chapter_id: str, version_id: str) -> dict[str, 
         chapter_id=chapter_id,
         ok=True,
     )
-    return {"draft": result, "restored_from": ver["id"]}
+    return {"beat": target, "restored_from": ver["id"]}
 
 
 def write_official(db: StoryDB, chapter_id: str, prose: str) -> dict[str, Any]:
-    """Promote prose to official + Official version snapshot."""
     now = _utcnow()
     version = add_version(db, chapter_id, prose, kind="official")
     blob = db._enc(prose, "chapter_official", "prose_enc", chapter_id)
@@ -156,20 +179,19 @@ async def save_chapter(
     *,
     story_id: str,
     chapter_id: str,
-    run_summary: bool = True,
+    run_continuity: bool = True,
 ) -> dict[str, Any]:
     """
-    Save chapter orchestration:
-    1. Official snapshot + chapter_official + has_official
-    2. chapter_summary job → chapter_summaries
-    3. Optional rolling_notes_delta for Apply
+    Save Chapter:
+    1. Assemble segment prose → official + has_official
+    2. One-shot ContinuityUpdate (notes + character evolution) for user Apply
     """
     ch = db.get_chapter(chapter_id)
     if ch is None:
         raise ValueError("chapter not found")
-    prose = db.get_draft(chapter_id) or ""
+    prose = db.assemble_working_prose(chapter_id)
     if not prose.strip():
-        raise ValueError("draft is empty")
+        raise ValueError("no segment prose to save")
 
     official = write_official(db, chapter_id, prose)
     ops_log(
@@ -180,59 +202,48 @@ async def save_chapter(
         ok=True,
     )
 
-    summary_result = None
-    rolling_notes_delta = None
-    if run_summary:
-        parsed = None
-        text = ""
+    continuity_parsed = None
+    continuity_error = None
+    if run_continuity:
         async for item in run_chat_job(
             db,
-            job_type="chapter_summary",
+            job_type="continuity_update",
             message=(
-                "Summarize this chapter’s official prose as JSON ChapterSummaryResult "
-                "(summary_bullets + optional rolling_notes_delta)."
+                "Update rolling notes and character evolution as of the end of this "
+                "saved chapter. Return JSON ContinuityUpdate."
             ),
             story_id=story_id,
             chapter_id=chapter_id,
             persist_chat=False,
         ):
             if item.get("event") == "done":
-                parsed = item.get("parsed")
-                text = item.get("text") or ""
+                continuity_parsed = item.get("parsed")
             if item.get("event") == "error":
-                # Soft-fail summary — official still saved
-                summary_result = {
-                    "ok": False,
-                    "error_code": item.get("error_code"),
-                }
-        if parsed and "summary_bullets" in parsed:
-            bullets = parsed.get("summary_bullets") or []
-            summary = "\n".join(f"- {b}" for b in bullets)
-            summary_result = db.set_chapter_summary(chapter_id, summary)
-            summary_result["ok"] = True
-            rolling_notes_delta = parsed.get("rolling_notes_delta")
-        elif summary_result is None:
-            summary_result = {"ok": False, "error_code": "invalid_json", "raw_len": len(text)}
+                continuity_error = item.get("error_code")
 
     return {
         "chapter_id": chapter_id,
         "official": official,
-        "summary": summary_result,
-        "rolling_notes_delta": rolling_notes_delta,
+        "prose": prose,
+        "continuity_proposal": continuity_parsed,
+        "continuity_error": continuity_error,
+        "offer_continuity": bool(continuity_parsed),
     }
 
 
 async def regenerate_summary(
     db: StoryDB, *, story_id: str, chapter_id: str
 ) -> dict[str, Any]:
-    if not db.get_official_prose(chapter_id):
-        raise ValueError("no official prose")
+    """Refresh outline chapter summary from assembled (or official) prose."""
     parsed = None
     error_code = None
     async for item in run_chat_job(
         db,
-        job_type="chapter_summary",
-        message="Regenerate summary bullets for this chapter’s official prose as JSON.",
+        job_type="refresh_chapter_summary",
+        message=(
+            "Refresh this chapter's outline summary from the assembled prose. "
+            "Return JSON ChapterSummaryRefresh."
+        ),
         story_id=story_id,
         chapter_id=chapter_id,
         persist_chat=False,
@@ -243,13 +254,7 @@ async def regenerate_summary(
             error_code = item.get("error_code")
     if not parsed:
         raise RuntimeError(error_code or "summary_failed")
-    bullets = parsed.get("summary_bullets") or []
-    summary = "\n".join(f"- {b}" for b in bullets)
-    result = db.set_chapter_summary(chapter_id, summary)
-    return {
-        "summary": result,
-        "rolling_notes_delta": parsed.get("rolling_notes_delta"),
-    }
+    return {"parsed": parsed, "chapter_id": chapter_id}
 
 
 def import_chapter(
@@ -258,19 +263,19 @@ def import_chapter(
     title: str,
     prose: str,
     after_sort: int | None = None,
-    pov_name: str | None = None,
     purpose: str | None = None,
-    turn: str | None = None,
+    summary: str | None = None,
 ) -> dict[str, Any]:
-    """Create outline row + official prose in one step (K2). Summary via separate call."""
     fields = {
         "title": title,
-        "pov_name": pov_name,
         "purpose": purpose,
-        "turn": turn,
+        "summary": summary,
     }
     ch = db.create_chapter(fields, after_sort=after_sort)
-    db.set_draft(ch["id"], prose)
+    db.create_beat(
+        ch["id"],
+        {"label": "Imported", "brief": "Imported chapter prose", "prose": prose},
+    )
     official = write_official(db, ch["id"], prose)
     ops_log(
         event="import",
@@ -283,10 +288,12 @@ def import_chapter(
 
 
 def manuscript(db: StoryDB) -> list[dict[str, Any]]:
-    """Outline-ordered manuscript view model."""
     out = []
     for ch in db.list_chapters():
-        official = db.get_official_prose(ch["id"]) if ch.get("has_official") else None
+        official = (
+            db.get_official_prose(ch["id"]) if ch.get("has_official") else None
+        )
+        working = db.assemble_working_prose(ch["id"])
         preview = ""
         if official:
             preview = official.strip().split("\n", 1)[0][:160]
@@ -295,10 +302,14 @@ def manuscript(db: StoryDB) -> list[dict[str, Any]]:
                 "id": ch["id"],
                 "sort_order": ch["sort_order"],
                 "title": ch.get("title"),
+                "purpose": ch.get("purpose"),
+                "summary": ch.get("summary"),
                 "has_official": bool(ch.get("has_official")),
+                "has_working": bool(working.strip()),
                 "preview": preview,
                 "prose": official or "",
                 "gap": not bool(ch.get("has_official")),
+                "status": "Saved" if ch.get("has_official") else "Working",
             }
         )
     return out

@@ -4,9 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import json
-from typing import Any, AsyncIterator, Optional
+from typing import Any, AsyncIterator
 
-from app import config
 from app.ai.budgets import JSON_JOBS, sampling_options
 from app.ai.compiler import compile_pack
 from app.ai.json_extract import (
@@ -15,15 +14,78 @@ from app.ai.json_extract import (
     repair_json_text,
     validate_job_json,
 )
-from app.ai.ollama_client import OllamaClient, OllamaError, StreamEvent, client as default_client
+from app.ai.ollama_client import OllamaClient, OllamaError
 from app.ai.prompts import SCHEMA_FOR_JOB
 from app.db.settings import app_settings
 from app.db.story import StoryDB
 from app.ops_log import ops_log
 from app.services.apply_undo import ApplySnapshot, apply_undo_store
 
-# Active cancel flags: job_id -> Event
 _cancel: dict[str, asyncio.Event] = {}
+
+CAST_FIELD_KEYS = (
+    "name",
+    "nicknames",
+    "role",
+    "personality",
+    "relationships",
+)
+
+BEAT_BRIEF_RICH_RETRY = (
+    "Your BeatPlan JSON was valid but the briefs are too thin (mostly one short sentence). "
+    "Return the SAME beats again as BeatPlan JSON, but expand EVERY brief so it includes "
+    "all concrete details from our conversation (who/where/doing, props, emotional turns, "
+    "constraints, must-include moments). Prefer multi-line or bulleted brief text. "
+    "Do not collapse detail into a vague one-liner. notes stay optional Keep-going only."
+)
+
+
+def _beat_plan_briefs_too_thin(parsed: dict[str, Any] | None) -> bool:
+    """True when most briefs look like one-liners (Apply would lose chat detail)."""
+    if not parsed or not isinstance(parsed, dict):
+        return False
+    beats = parsed.get("beats") or []
+    if not beats:
+        return False
+    thin = 0
+    for b in beats:
+        if not isinstance(b, dict):
+            thin += 1
+            continue
+        brief = (b.get("brief") or "").strip()
+        # Rich briefs usually have length and/or structure.
+        if len(brief) < 120 and "\n" not in brief and brief.count(".") <= 1:
+            thin += 1
+    return thin >= max(1, (len(beats) + 1) // 2)
+
+
+SCOPE_FOR_JOB = {
+    "intake_chat": "intake",
+    "intake_extract": "intake",
+    "cast_chat": "cast",
+    "cast_extract": "cast",
+    "outline_chat": "outline",
+    "outline_extract": "outline",
+    "beat_plan_chat": "chapter",
+    "beat_plan_extract": "chapter",
+    "write_segment": "chapter",
+    "write_segment_continue": "chapter",
+    "write_segment_revise": "chapter",
+    "write_segment_review": "chapter",
+    "write_selection_rewrite": "chapter",
+    "segment_summary": "chapter",
+    "continuity_update": "continuity",
+    "refresh_chapter_summary": "outline",
+}
+
+PROSE_PERSIST_USER = frozenset(
+    {
+        "write_segment",
+        "write_segment_continue",
+        "write_segment_revise",
+        "write_segment_review",
+    }
+)
 
 
 def request_cancel(job_id: str) -> None:
@@ -37,25 +99,6 @@ def _client() -> OllamaClient:
     return OllamaClient(base_url=s["ollama_base_url"], model=s["ollama_model"])
 
 
-SCOPE_FOR_JOB = {
-    "intake_chat": "intake",
-    "intake_extract": "intake",
-    "cast_chat": "cast",
-    "cast_extract": "cast",
-    "outline_chat": "outline",
-    "outline_extract": "outline",
-    "chapter_plan_chat": "chapter",
-    "chapter_plan_extract": "chapter",
-    "chapter_draft": "chapter",
-    "chapter_continue": "chapter",
-    "chapter_revise_chat": "chapter",
-    "chapter_revise": "chapter",
-    "continuity_chat": "continuity",
-    "continuity_notes_extract": "continuity",
-    "chapter_summary": "continuity",
-}
-
-
 async def run_chat_job(
     db: StoryDB,
     *,
@@ -64,13 +107,10 @@ async def run_chat_job(
     story_id: str,
     chapter_id: str | None = None,
     character_id: str | None = None,
+    beat_id: str | None = None,
     job_id: str | None = None,
     persist_chat: bool = True,
 ) -> AsyncIterator[dict[str, Any]]:
-    """
-    Yield SSE-friendly dicts:
-      {event, phase?, text?, meter?, error_code?, ...}
-    """
     scope = SCOPE_FOR_JOB.get(job_type, "intake")
     cancel = asyncio.Event()
     if job_id:
@@ -84,24 +124,29 @@ async def run_chat_job(
             scope=scope,
             chapter_id=chapter_id,
             character_id=character_id,
-            summary_chapter_id=chapter_id if job_type == "chapter_summary" else None,
+            beat_id=beat_id,
+            summary_chapter_id=chapter_id
+            if job_type in ("continuity_update", "refresh_chapter_summary")
+            else None,
         )
     except Exception as exc:
-        yield {"event": "error", "error_code": "compile_failed", "detail": str(exc)[:120]}
+        yield {
+            "event": "error",
+            "error_code": "compile_failed",
+            "detail": str(exc)[:120],
+        }
         return
 
     yield {"event": "meter", "meter": pack.meter, "slices": pack.slices_used}
 
     thread_id = pack.thread_id
-    # Persist user turns for conversational jobs only — extract prompts stay out of chat
     if persist_chat and thread_id and job_type.endswith("_chat"):
         db.add_message(thread_id, "user", message)
-    elif persist_chat and thread_id and job_type in (
-        "chapter_draft",
-        "chapter_continue",
-        "chapter_revise",
-    ):
-        db.add_message(thread_id, "user", message)
+    elif persist_chat and thread_id and job_type in PROSE_PERSIST_USER:
+        # Write jobs intentionally do not load plan history; still optional log of instruction
+        # Spec: Write segment has no chat history in pack. Do not persist to chapter thread
+        # so plan chat stays clean. Selection rewrite also no persist.
+        pass
 
     ollama = _client()
     options = sampling_options(job_type)
@@ -125,30 +170,35 @@ async def run_chat_job(
         cancel_event=cancel,
     ):
         if ev.kind == "status":
-            yield {
+            st = {
                 "event": "status",
                 "phase": ev.meta.get("phase"),
                 "ttft_ms": ev.meta.get("ttft_ms"),
             }
+            if ev.meta.get("detail"):
+                st["detail"] = ev.meta.get("detail")
+            yield st
         elif ev.kind == "token":
             yield {"event": "token", "text": ev.text}
         elif ev.kind == "error":
             error_code = ev.meta.get("error_code")
-            yield {"event": "error", "error_code": error_code, **{k: v for k, v in ev.meta.items() if k != "error_code"}}
+            yield {
+                "event": "error",
+                "error_code": error_code,
+                **{k: v for k, v in ev.meta.items() if k != "error_code"},
+            }
             break
         elif ev.kind == "done":
             full_text = ev.text
             meta = ev.meta
             ok = True
 
-    # JSON validate → retry → repair for extract jobs
     parsed = None
     if ok and job_type in JSON_JOBS:
         yield {"event": "status", "phase": "applying"}
         try:
             parsed = validate_job_json(job_type, full_text)
         except ExtractError:
-            # retry once
             retry_messages = list(pack.messages) + [
                 {"role": "assistant", "content": full_text or "(invalid)"},
                 {"role": "user", "content": RETRY_USER},
@@ -179,23 +229,54 @@ async def run_chat_job(
                     error_code = "invalid_json"
                     ok = False
 
-    # Persist assistant chat + ai_interaction (encrypted)
+        # Beat-plan: valid JSON with one-liner briefs still loses writer detail — one enrich pass.
+        if (
+            ok
+            and parsed is not None
+            and job_type == "beat_plan_extract"
+            and _beat_plan_briefs_too_thin(parsed)
+        ):
+            yield {"event": "status", "phase": "applying", "detail": "Enriching beat briefs…"}
+            enrich_messages = list(pack.messages) + [
+                {"role": "assistant", "content": full_text or json.dumps(parsed)},
+                {"role": "user", "content": BEAT_BRIEF_RICH_RETRY},
+            ]
+            try:
+                richer, meta2 = await ollama.chat_once(
+                    enrich_messages,
+                    job_type=job_type,
+                    story_id=story_id,
+                    options=options,
+                    format_json=True,
+                    model=settings["ollama_model"],
+                    think=think,
+                )
+                richer_parsed = validate_job_json(job_type, richer)
+                if not _beat_plan_briefs_too_thin(richer_parsed):
+                    full_text, parsed, meta = richer, richer_parsed, meta2
+                else:
+                    # Keep richer attempt even if still borderline (usually longer).
+                    full_text, parsed, meta = richer, richer_parsed, meta2
+            except (ExtractError, OllamaError):
+                pass
+
     if persist_chat and thread_id and full_text and job_type.endswith("_chat"):
         db.add_message(thread_id, "assistant", full_text)
 
-    # For extract jobs: confirmation + pretty JSON (UI collapses the JSON block)
     extract_card = None
     if job_type in JSON_JOBS and ok and parsed is not None:
         confirm = {
             "intake_extract": "Updated the intake fields from our conversation.",
             "cast_extract": "Updated the cast from our conversation.",
             "outline_extract": "Updated chapter suggestions from our conversation.",
-            "chapter_plan_extract": "Applied the plan to the scene card and beats.",
-            "continuity_notes_extract": "Updated rolling notes from our conversation.",
+            "beat_plan_extract": "Applied the beat list for this chapter.",
+            "segment_summary": "Saved the segment summary for this beat.",
+            "continuity_update": "Proposed Continuity updates after Save Chapter.",
+            "refresh_chapter_summary": "Refreshed the outline chapter summary from prose.",
         }.get(job_type, "Updated the fields from our conversation.")
         blob = json.dumps(parsed, ensure_ascii=False, indent=2)
         extract_card = {"confirmation": confirm, "json": blob}
-        if persist_chat and thread_id:
+        if persist_chat and thread_id and job_type.endswith("_extract"):
             db.add_message(
                 thread_id,
                 "assistant",
@@ -239,14 +320,24 @@ async def run_chat_job(
             "num_batch": meta.get("num_batch") or options.get("num_batch"),
             "think": meta.get("think"),
             "ctx_changed": meta.get("ctx_changed"),
+            "beat_id": beat_id,
         }
         if extract_card is not None:
             done_event["extract_card"] = extract_card
         yield done_event
-    elif error_code and error_code not in ("unreachable", "stopped", "timeout", "invalid_json"):
+    elif error_code and error_code not in (
+        "unreachable",
+        "stopped",
+        "timeout",
+        "invalid_json",
+    ):
         yield {"event": "error", "error_code": error_code}
     elif error_code == "invalid_json":
-        yield {"event": "error", "error_code": "invalid_json", "text": full_text[:500]}
+        yield {
+            "event": "error",
+            "error_code": "invalid_json",
+            "text": full_text[:500],
+        }
 
     if job_id:
         _cancel.pop(job_id, None)
@@ -260,8 +351,8 @@ def apply_parsed(
     parsed: dict[str, Any],
     character_id: str | None = None,
     chapter_id: str | None = None,
+    beat_id: str | None = None,
 ) -> dict[str, Any]:
-    """Apply validated JSON to fields; stash undo snapshot."""
     if job_type == "intake_extract":
         before = db.get_canon()
         apply_undo_store.push(
@@ -273,33 +364,20 @@ def apply_parsed(
             )
         )
         result = db.update_canon(parsed)
-        ops_log(event="apply", msg="canon_saved", story_id=story_id, job_type=job_type, ok=True)
+        ops_log(
+            event="apply", msg="canon_saved", story_id=story_id, job_type=job_type, ok=True
+        )
         return {"target": "canon", "result": result}
 
     if job_type == "cast_extract":
-        # CastPatch: characters[] with insert/update (legacy single sheet normalized upstream)
         ops = parsed.get("characters")
         if ops is None:
-            # Extremely old clients: flat sheet + selected id
             if not character_id:
                 raise ValueError("character_id required")
             ops = [{"op": "update", "character_id": character_id, **parsed}]
         if not isinstance(ops, list) or not ops:
             raise ValueError("characters list required")
 
-        field_keys = (
-            "name",
-            "role",
-            "goal",
-            "pressure",
-            "voice",
-            "pov_eligible",
-            "whos_who",
-            "appearance",
-            "secret",
-            "arc",
-            "relationships",
-        )
         before_list = db.list_characters()
         created_ids: list[str] = []
         applied = []
@@ -307,13 +385,12 @@ def apply_parsed(
             if not isinstance(op, dict):
                 continue
             kind = op.get("op") or "insert"
-            fields = {k: op[k] for k in field_keys if k in op}
+            fields = {k: op[k] for k in CAST_FIELD_KEYS if k in op}
             if kind == "insert":
                 ch = db.create_character(fields)
                 created_ids.append(ch["id"])
                 applied.append(ch)
                 continue
-            # update — resolve id: explicit → selected → name match → create
             cid = op.get("character_id") or character_id
             if not cid and op.get("name"):
                 cid = db.find_character_id_by_name(str(op.get("name") or ""))
@@ -338,7 +415,13 @@ def apply_parsed(
                 before={"characters": before_list, "created_ids": created_ids},
             )
         )
-        ops_log(event="apply", msg="character_saved", story_id=story_id, job_type=job_type, ok=True)
+        ops_log(
+            event="apply",
+            msg="character_saved",
+            story_id=story_id,
+            job_type=job_type,
+            ok=True,
+        )
         return {
             "target": "cast",
             "result": applied,
@@ -358,112 +441,200 @@ def apply_parsed(
         )
         applied = []
         for op in parsed.get("chapters") or []:
-            kind = op.get("op")
+            if not isinstance(op, dict):
+                continue
+            kind = (op.get("op") or "insert").strip().lower()
+            if kind in ("add", "create", "new", "append", ""):
+                kind = "insert"
+            if kind in ("edit", "patch", "replace"):
+                kind = "update"
             fields = {
-                k: op[k]
-                for k in ("title", "purpose", "turn", "hook", "subplot_tags")
-                if k in op
+                k: op[k] for k in ("title", "purpose", "summary") if k in op
             }
-            if "pov" in op:
-                fields["pov_name"] = op["pov"]
-            if kind == "insert":
+            # Alias leftovers if extract normalize missed them
+            if "summary" not in fields:
+                for alt in ("chapter_summary", "turn", "hook"):
+                    if op.get(alt):
+                        fields["summary"] = op[alt]
+                        break
+            cid = op.get("chapter_id")
+            if kind == "update" and cid:
+                result = db.update_chapter(cid, fields)
+                if result:
+                    applied.append(result)
+                else:
+                    # Stale id → insert instead of silently no-op
+                    applied.append(db.create_chapter(fields))
+            else:
+                # Default / insert (also when "update" lacked chapter_id)
                 after = None
                 if op.get("after_chapter_id"):
                     prev = db.get_chapter(op["after_chapter_id"])
                     after = prev["sort_order"] if prev else None
                 applied.append(db.create_chapter(fields, after_sort=after))
-            elif kind == "update" and op.get("chapter_id"):
-                applied.append(db.update_chapter(op["chapter_id"], fields))
-        ops_log(event="apply", msg="chapter_saved", story_id=story_id, job_type=job_type, ok=True)
+        if not applied:
+            raise ValueError(
+                "outline apply produced no chapters — need insert ops with title/purpose/summary"
+            )
+        ops_log(
+            event="apply",
+            msg="chapter_saved",
+            story_id=story_id,
+            job_type=job_type,
+            ok=True,
+        )
         return {"target": "outline", "result": applied}
 
-    if job_type == "chapter_plan_extract":
+    if job_type == "beat_plan_extract":
         if not chapter_id:
             raise ValueError("chapter_id required")
-        before = db.get_scene(chapter_id) or {}
-        beats = parsed.get("beats") or []
-        if isinstance(beats, list):
-            beats_md = "\n".join(f"- {b}" for b in beats)
-        else:
-            beats_md = str(beats)
-        patch = {
-            "place": parsed.get("place"),
-            "goal": parsed.get("goal"),
-            "obstacle": parsed.get("obstacle"),
-            "pov": parsed.get("pov"),
-            "time": parsed.get("time"),
-            "beats": beats_md,
-        }
+        before = db.list_beats(chapter_id)
         apply_undo_store.push(
             ApplySnapshot(
                 story_id=story_id,
-                target="scene",
+                target="beats",
                 target_id=chapter_id,
-                before={k: before.get(k) for k in patch.keys()},
+                before={"beats": before},
             )
         )
-        result = db.update_scene(chapter_id, patch)
-        ops_log(event="apply", msg="chapter_saved", story_id=story_id, job_type=job_type, ok=True)
-        return {"target": "scene", "result": result}
+        beats_in = parsed.get("beats") or []
+        result = db.replace_beats(chapter_id, beats_in)
+        ops_log(
+            event="apply",
+            msg="beats_saved",
+            story_id=story_id,
+            job_type=job_type,
+            ok=True,
+        )
+        return {"target": "beats", "result": result}
 
-    if job_type == "continuity_notes_extract":
-        before_notes = db.get_rolling_notes() or ""
+    if job_type == "segment_summary":
+        if not beat_id:
+            raise ValueError("beat_id required")
+        before = db.get_beat(beat_id) or {}
         apply_undo_store.push(
             ApplySnapshot(
                 story_id=story_id,
-                target="rolling_notes",
+                target="beat",
+                target_id=beat_id,
+                before={"summary": before.get("summary") or ""},
+            )
+        )
+        summary = parsed.get("summary") or ""
+        result = db.update_beat(beat_id, {"summary": summary})
+        return {"target": "beat_summary", "result": result}
+
+    if job_type == "continuity_update":
+        before_notes = db.get_rolling_notes() or ""
+        before_evo = db.get_character_evolution()
+        apply_undo_store.push(
+            ApplySnapshot(
+                story_id=story_id,
+                target="continuity",
                 target_id=None,
-                before={"rolling_notes": before_notes},
+                before={
+                    "rolling_notes": before_notes,
+                    "character_evolution": before_evo,
+                },
             )
         )
         notes = parsed.get("rolling_notes") or ""
         mode = parsed.get("mode") or "replace"
         if mode == "append" and before_notes:
             notes = before_notes.rstrip() + "\n" + notes
-        result = db.set_rolling_notes(notes)
-        ops_log(event="apply", msg="canon_saved", story_id=story_id, job_type=job_type, ok=True)
-        return {"target": "rolling_notes", "result": result}
+        db.set_rolling_notes(notes)
 
-    if job_type == "chapter_summary":
+        evo_map: dict[str, str] = {}
+        for item in parsed.get("character_evolution") or []:
+            if not isinstance(item, dict):
+                continue
+            cid = item.get("character_id")
+            if not cid and item.get("name"):
+                cid = db.find_character_id_by_name(str(item.get("name") or ""))
+            if not cid:
+                continue
+            evo_map[cid] = item.get("evolution") or ""
+        ch = db.get_chapter(chapter_id) if chapter_id else None
+        evo_payload = {
+            "as_of_chapter_id": chapter_id,
+            "as_of_sort_order": (ch or {}).get("sort_order"),
+            "as_of_title": (ch or {}).get("title"),
+            "characters": evo_map,
+        }
+        evo = db.set_character_evolution(evo_payload)
+        ops_log(
+            event="apply",
+            msg="continuity_saved",
+            story_id=story_id,
+            job_type=job_type,
+            ok=True,
+        )
+        return {
+            "target": "continuity",
+            "result": {"rolling_notes": notes, "character_evolution": evo},
+        }
+
+    if job_type == "refresh_chapter_summary":
         if not chapter_id:
             raise ValueError("chapter_id required")
-        bullets = parsed.get("summary_bullets") or []
-        summary = "\n".join(f"- {b}" for b in bullets)
-        before = db.get_chapter_summary(chapter_id) or ""
+        before = db.get_chapter(chapter_id) or {}
         apply_undo_store.push(
             ApplySnapshot(
                 story_id=story_id,
-                target="summary",
+                target="chapter_summary",
                 target_id=chapter_id,
-                before={"summary": before},
+                before={"summary": before.get("summary") or ""},
             )
         )
-        result = db.set_chapter_summary(chapter_id, summary)
-        delta = parsed.get("rolling_notes_delta")
-        return {
-            "target": "summary",
-            "result": result,
-            "rolling_notes_delta": delta,
-        }
+        summary = parsed.get("summary") or ""
+        result = db.update_chapter(chapter_id, {"summary": summary})
+        return {"target": "chapter_summary", "result": result}
 
     raise ValueError(f"cannot apply job_type={job_type}")
 
 
-def apply_prose_to_draft(
-    db: StoryDB, *, story_id: str, chapter_id: str, prose: str, mode: str = "replace"
+def apply_prose_to_beat(
+    db: StoryDB,
+    *,
+    story_id: str,
+    beat_id: str,
+    prose: str,
+    mode: str = "replace",
 ) -> dict[str, Any]:
-    before = db.get_draft(chapter_id) or ""
+    beat = db.get_beat(beat_id)
+    if beat is None:
+        raise ValueError("beat not found")
+    before = beat.get("prose") or ""
     apply_undo_store.push(
         ApplySnapshot(
             story_id=story_id,
-            target="draft",
-            target_id=chapter_id,
+            target="beat_prose",
+            target_id=beat_id,
             before={"prose": before},
         )
     )
     if mode == "append" and before:
-        prose = before + prose
-    return db.set_draft(chapter_id, prose)
+        # Blank line between existing prose and continuation (fresh paragraph).
+        prose = before.rstrip("\n") + "\n\n" + (prose or "").lstrip("\n")
+    result = db.update_beat(beat_id, {"prose": prose})
+    return {"beat": result, "prose": prose}
+
+
+# Back-compat name used by routes during cutover
+def apply_prose_to_draft(
+    db: StoryDB,
+    *,
+    story_id: str,
+    chapter_id: str,
+    prose: str,
+    mode: str = "replace",
+    beat_id: str | None = None,
+) -> dict[str, Any]:
+    if not beat_id:
+        raise ValueError("beat_id required for segment prose apply")
+    return apply_prose_to_beat(
+        db, story_id=story_id, beat_id=beat_id, prose=prose, mode=mode
+    )
 
 
 def undo_last_apply(db: StoryDB, story_id: str) -> dict[str, Any]:
@@ -472,74 +643,53 @@ def undo_last_apply(db: StoryDB, story_id: str) -> dict[str, Any]:
         raise ValueError("nothing to undo")
     if snap.target == "canon":
         return {"target": "canon", "result": db.update_canon(snap.before)}
-    if snap.target == "character" and snap.target_id:
-        return {
-            "target": "character",
-            "result": db.update_character(snap.target_id, snap.before),
-        }
     if snap.target == "cast":
         for cid in snap.before.get("created_ids") or []:
             db.delete_character(cid)
-        field_keys = (
-            "name",
-            "role",
-            "goal",
-            "pressure",
-            "voice",
-            "pov_eligible",
-            "whos_who",
-            "appearance",
-            "secret",
-            "arc",
-            "relationships",
-        )
         for ch in snap.before.get("characters") or []:
             cid = ch.get("id")
             if not cid:
                 continue
             db.update_character(
                 cid,
-                {k: ch.get(k) for k in field_keys},
+                {k: ch.get(k) for k in CAST_FIELD_KEYS},
             )
         return {"target": "cast", "result": db.list_characters()}
-    if snap.target == "scene" and snap.target_id:
+    if snap.target == "beats" and snap.target_id:
+        db.replace_beats(snap.target_id, snap.before.get("beats") or [])
+        return {"target": "beats", "result": db.list_beats(snap.target_id)}
+    if snap.target == "beat" and snap.target_id:
         return {
-            "target": "scene",
-            "result": db.update_scene(snap.target_id, snap.before),
+            "target": "beat",
+            "result": db.update_beat(snap.target_id, snap.before),
         }
-    if snap.target == "rolling_notes":
+    if snap.target == "beat_prose" and snap.target_id:
         return {
-            "target": "rolling_notes",
-            "result": db.set_rolling_notes(snap.before.get("rolling_notes") or ""),
-        }
-    if snap.target == "summary" and snap.target_id:
-        return {
-            "target": "summary",
-            "result": db.set_chapter_summary(
-                snap.target_id, snap.before.get("summary") or ""
+            "target": "beat_prose",
+            "result": db.update_beat(
+                snap.target_id, {"prose": snap.before.get("prose") or ""}
             ),
         }
-    if snap.target == "draft" and snap.target_id:
+    if snap.target == "continuity":
+        db.set_rolling_notes(snap.before.get("rolling_notes") or "")
+        evo = snap.before.get("character_evolution") or {}
+        db.set_character_evolution(evo)
+        return {"target": "continuity", "result": db.get_continuity()}
+    if snap.target == "chapter_summary" and snap.target_id:
         return {
-            "target": "draft",
-            "result": db.set_draft(snap.target_id, snap.before.get("prose") or ""),
+            "target": "chapter_summary",
+            "result": db.update_chapter(
+                snap.target_id, {"summary": snap.before.get("summary") or ""}
+            ),
         }
     if snap.target == "outline":
-        # Best-effort: outline undo restores field values on existing ids only
         for ch in snap.before.get("chapters") or []:
             if ch.get("id"):
                 db.update_chapter(
                     ch["id"],
                     {
                         k: ch.get(k)
-                        for k in (
-                            "title",
-                            "pov_name",
-                            "purpose",
-                            "turn",
-                            "hook",
-                            "subplot_tags",
-                        )
+                        for k in ("title", "purpose", "summary")
                     },
                 )
         return {"target": "outline", "result": db.list_chapters()}

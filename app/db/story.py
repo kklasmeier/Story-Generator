@@ -1,4 +1,4 @@
-"""Per-story SQLCipher database + encrypted field CRUD."""
+"""Per-story SQLCipher database + encrypted field CRUD (segment workflow v2)."""
 
 from __future__ import annotations
 
@@ -23,39 +23,30 @@ CANON_ENC_FIELDS = (
     "working_title",
     "list_label",
     "logline",
-    "genre",
     "tone",
-    "pov",
-    "setting",
-    "must_haves",
-    "hard_nos",
-    "themes",
-    "ending_intention",
-    "comps",
-    "style_notes",
-    "style_rules",
 )
 
 CHARACTER_ENC_FIELDS = (
     "name",
+    "nicknames",
     "role",
-    "goal",
-    "pressure",
-    "voice",
-    "whos_who",
-    "appearance",
-    "secret",
-    "arc",
+    "personality",
     "relationships",
 )
 
 CHAPTER_ENC_FIELDS = (
     "title",
-    "pov_name",
     "purpose",
-    "turn",
-    "hook",
-    "subplot_tags",
+    "summary",
+    "setup",  # writer chapter-setup brief (Plan beats → fuels AI beat proposals)
+)
+
+BEAT_ENC_FIELDS = (
+    "label",
+    "brief",
+    "notes",
+    "prose",
+    "summary",
 )
 
 
@@ -70,7 +61,6 @@ class StoryDB:
     def _open(path: Path, dek: bytes | bytearray) -> sqlcipher3.Connection:
         conn = sqlcipher3.connect(str(path), check_same_thread=False)
         conn.execute(f"PRAGMA key = \"{sqlcipher_key_pragma(dek)}\"")
-        # Fail closed if wrong key / corrupt
         conn.execute("SELECT count(*) FROM sqlite_master").fetchone()
         conn.row_factory = sqlcipher3.Row
         return conn
@@ -92,13 +82,55 @@ class StoryDB:
     ) -> "StoryDB":
         if not path.exists():
             raise FileNotFoundError(str(path))
-        return cls(path, dek, story_id)
+        db = cls(path, dek, story_id)
+        ver = db.get_schema_version()
+        if ver != config.SCHEMA_VERSION:
+            db.close()
+            raise RuntimeError(
+                f"incompatible_schema:{ver}:expected:{config.SCHEMA_VERSION}"
+            )
+        db._ensure_beat_notes_column()
+        db._ensure_chapter_setup_column()
+        return db
+
+    def _ensure_beat_notes_column(self) -> None:
+        """Additive column for writer fine-point notes (not in write packs)."""
+        cols = {
+            r[1] for r in self._conn.execute("PRAGMA table_info(chapter_beats)").fetchall()
+        }
+        if "notes_enc" not in cols:
+            self._conn.execute(
+                "ALTER TABLE chapter_beats ADD COLUMN notes_enc BLOB"
+            )
+            self._conn.commit()
+
+    def _ensure_chapter_setup_column(self) -> None:
+        """Additive column for chapter setup brief on Plan beats."""
+        cols = {
+            r[1] for r in self._conn.execute("PRAGMA table_info(chapters)").fetchall()
+        }
+        if "setup_enc" not in cols:
+            self._conn.execute(
+                "ALTER TABLE chapters ADD COLUMN setup_enc BLOB"
+            )
+            self._conn.commit()
 
     def close(self) -> None:
         try:
             self._conn.close()
         except Exception:
             pass
+
+    def get_schema_version(self) -> int:
+        row = self._conn.execute(
+            "SELECT value FROM meta WHERE key = 'schema_version'"
+        ).fetchone()
+        if row is None:
+            return 0
+        try:
+            return int(row["value"])
+        except (TypeError, ValueError):
+            return 0
 
     def _enc(
         self,
@@ -150,19 +182,8 @@ class StoryDB:
                 working_title_enc BLOB,
                 list_label_enc BLOB,
                 logline_enc BLOB,
-                genre_enc BLOB,
                 tone_enc BLOB,
-                pov_enc BLOB,
-                tense TEXT,
                 rating TEXT,
-                setting_enc BLOB,
-                must_haves_enc BLOB,
-                hard_nos_enc BLOB,
-                themes_enc BLOB,
-                ending_intention_enc BLOB,
-                comps_enc BLOB,
-                style_notes_enc BLOB,
-                style_rules_enc BLOB,
                 canon_saved_at TEXT,
                 canon_snapshot_enc BLOB,
                 updated_at TEXT NOT NULL
@@ -171,15 +192,9 @@ class StoryDB:
                 id TEXT PRIMARY KEY,
                 sort_order INTEGER NOT NULL,
                 name_enc BLOB,
+                nicknames_enc BLOB,
                 role_enc BLOB,
-                goal_enc BLOB,
-                pressure_enc BLOB,
-                voice_enc BLOB,
-                pov_eligible INTEGER NOT NULL DEFAULT 0,
-                whos_who_enc BLOB,
-                appearance_enc BLOB,
-                secret_enc BLOB,
-                arc_enc BLOB,
+                personality_enc BLOB,
                 relationships_enc BLOB,
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL
@@ -188,30 +203,24 @@ class StoryDB:
                 id TEXT PRIMARY KEY,
                 sort_order INTEGER NOT NULL,
                 title_enc BLOB,
-                pov_name_enc BLOB,
                 purpose_enc BLOB,
-                turn_enc BLOB,
-                hook_enc BLOB,
-                subplot_tags_enc BLOB,
+                summary_enc BLOB,
+                setup_enc BLOB,
                 has_official INTEGER NOT NULL DEFAULT 0,
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL
             );
-            CREATE TABLE chapter_scene (
-                chapter_id TEXT PRIMARY KEY REFERENCES chapters(id) ON DELETE CASCADE,
-                place_enc BLOB,
-                goal_enc BLOB,
-                obstacle_enc BLOB,
-                pov_enc BLOB,
-                time_enc BLOB,
-                beats_enc BLOB,
-                updated_at TEXT NOT NULL
-            );
-            CREATE TABLE chapter_draft (
-                chapter_id TEXT PRIMARY KEY REFERENCES chapters(id) ON DELETE CASCADE,
+            CREATE TABLE chapter_beats (
+                id TEXT PRIMARY KEY,
+                chapter_id TEXT NOT NULL REFERENCES chapters(id) ON DELETE CASCADE,
+                sort_order INTEGER NOT NULL,
+                label_enc BLOB,
+                brief_enc BLOB,
+                notes_enc BLOB,
                 prose_enc BLOB,
-                updated_at TEXT NOT NULL,
-                word_count INTEGER NOT NULL DEFAULT 0
+                summary_enc BLOB,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
             );
             CREATE TABLE chapter_official (
                 chapter_id TEXT PRIMARY KEY REFERENCES chapters(id) ON DELETE CASCADE,
@@ -230,11 +239,7 @@ class StoryDB:
             CREATE TABLE continuity (
                 story_id TEXT PRIMARY KEY,
                 rolling_notes_enc BLOB,
-                updated_at TEXT NOT NULL
-            );
-            CREATE TABLE chapter_summaries (
-                chapter_id TEXT PRIMARY KEY REFERENCES chapters(id) ON DELETE CASCADE,
-                summary_enc BLOB,
+                character_evolution_enc BLOB,
                 updated_at TEXT NOT NULL
             );
             CREATE TABLE chat_threads (
@@ -292,18 +297,15 @@ class StoryDB:
             ),
         )
         c.execute(
-            """
-            INSERT INTO story_canon(id, updated_at) VALUES (1, ?)
-            """,
+            "INSERT INTO story_canon(id, updated_at) VALUES (1, ?)",
             (now,),
         )
         c.execute(
-            """
-            INSERT INTO continuity(story_id, updated_at) VALUES (?, ?)
-            """,
+            "INSERT INTO continuity(story_id, updated_at) VALUES (?, ?)",
             (self.story_id, now),
         )
         c.commit()
+        self._ensure_beat_notes_column()
 
     def read_vault_row(self) -> dict[str, Any]:
         row = self._conn.execute("SELECT * FROM vault WHERE id = 1").fetchone()
@@ -313,17 +315,6 @@ class StoryDB:
 
     @staticmethod
     def read_vault_for_unlock(path: Path) -> dict[str, Any]:
-        """
-        Open with a throwaway key attempt is wrong — vault params must be readable
-        before DEK unwrap. We store vault inside SQLCipher, so we need password
-        first to open… Chicken-and-egg.
-
-        Resolution: store a small plaintext sidecar OR open SQLCipher with a
-        password-derived key directly.
-
-        Phase-1 approach: SQLCipher key = DEK; vault row holds salt/params/envelope.
-        To unlock we need salt/params without DEK → sidecar file next to DB.
-        """
         sidecar = path.with_suffix(".vault.json")
         if not sidecar.exists():
             raise FileNotFoundError(f"missing vault sidecar: {sidecar}")
@@ -358,7 +349,6 @@ class StoryDB:
         ).fetchone()
         assert row is not None
         out: dict[str, Any] = {
-            "tense": row["tense"],
             "rating": row["rating"],
             "canon_saved_at": row["canon_saved_at"],
             "updated_at": row["updated_at"],
@@ -371,9 +361,8 @@ class StoryDB:
 
     def update_canon(self, patch: dict[str, Any]) -> dict[str, Any]:
         current = self.get_canon()
-        merged = {**current, **{k: v for k, v in patch.items() if k in (
-            *CANON_ENC_FIELDS, "tense", "rating"
-        )}}
+        allowed = (*CANON_ENC_FIELDS, "rating")
+        merged = {**current, **{k: v for k, v in patch.items() if k in allowed}}
         now = _utcnow()
         cols = []
         vals: list[Any] = []
@@ -382,8 +371,6 @@ class StoryDB:
             vals.append(
                 self._enc(merged.get(field), "story_canon", f"{field}_enc", "1")
             )
-        cols.append("tense = ?")
-        vals.append(merged.get("tense"))
         cols.append("rating = ?")
         vals.append(merged.get("rating"))
         cols.append("updated_at = ?")
@@ -398,7 +385,7 @@ class StoryDB:
     def save_canon_snapshot(self) -> dict[str, Any]:
         canon = self.get_canon()
         snapshot = json.dumps(
-            {k: canon.get(k) for k in (*CANON_ENC_FIELDS, "tense", "rating")},
+            {k: canon.get(k) for k in (*CANON_ENC_FIELDS, "rating")},
             ensure_ascii=False,
         )
         now = _utcnow()
@@ -413,6 +400,23 @@ class StoryDB:
         )
         self._conn.commit()
         return self.get_canon()
+
+    def get_canon_snapshot(self) -> Optional[dict[str, Any]]:
+        row = self._conn.execute(
+            "SELECT canon_snapshot_enc FROM story_canon WHERE id = 1"
+        ).fetchone()
+        if not row or not row["canon_snapshot_enc"]:
+            return None
+        raw = self._dec(
+            row["canon_snapshot_enc"], "story_canon", "canon_snapshot_enc", "1"
+        )
+        if not raw:
+            return None
+        try:
+            data = json.loads(raw)
+            return data if isinstance(data, dict) else None
+        except json.JSONDecodeError:
+            return None
 
     # --- Characters ---
 
@@ -445,24 +449,17 @@ class StoryDB:
         self._conn.execute(
             """
             INSERT INTO characters (
-                id, sort_order, name_enc, role_enc, goal_enc, pressure_enc,
-                voice_enc, pov_eligible, whos_who_enc, appearance_enc,
-                secret_enc, arc_enc, relationships_enc, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                id, sort_order, name_enc, nicknames_enc, role_enc,
+                personality_enc, relationships_enc, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 cid,
                 sort_order,
                 enc["name"],
+                enc["nicknames"],
                 enc["role"],
-                enc["goal"],
-                enc["pressure"],
-                enc["voice"],
-                1 if data.get("pov_eligible") else 0,
-                enc["whos_who"],
-                enc["appearance"],
-                enc["secret"],
-                enc["arc"],
+                enc["personality"],
                 enc["relationships"],
                 now,
                 now,
@@ -486,22 +483,15 @@ class StoryDB:
         self._conn.execute(
             """
             UPDATE characters SET
-                name_enc=?, role_enc=?, goal_enc=?, pressure_enc=?,
-                voice_enc=?, pov_eligible=?, whos_who_enc=?, appearance_enc=?,
-                secret_enc=?, arc_enc=?, relationships_enc=?, updated_at=?
+                name_enc=?, nicknames_enc=?, role_enc=?,
+                personality_enc=?, relationships_enc=?, updated_at=?
             WHERE id=?
             """,
             (
                 enc["name"],
+                enc["nicknames"],
                 enc["role"],
-                enc["goal"],
-                enc["pressure"],
-                enc["voice"],
-                1 if merged.get("pov_eligible") else 0,
-                enc["whos_who"],
-                enc["appearance"],
-                enc["secret"],
-                enc["arc"],
+                enc["personality"],
                 enc["relationships"],
                 now,
                 character_id,
@@ -522,7 +512,6 @@ class StoryDB:
         out: dict[str, Any] = {
             "id": cid,
             "sort_order": row["sort_order"],
-            "pov_eligible": bool(row["pov_eligible"]),
             "created_at": row["created_at"],
             "updated_at": row["updated_at"],
         }
@@ -532,13 +521,25 @@ class StoryDB:
             )
         return out
 
+    def find_character_id_by_name(self, name: str) -> Optional[str]:
+        needle = (name or "").strip().lower()
+        if not needle:
+            return None
+        for ch in self.list_characters():
+            if (ch.get("name") or "").strip().lower() == needle:
+                return ch["id"]
+        return None
+
     # --- Chapters / outline ---
 
     def list_chapters(self) -> list[dict[str, Any]]:
         rows = self._conn.execute(
             "SELECT * FROM chapters ORDER BY sort_order ASC"
         ).fetchall()
-        return [self._chapter_from_row(r) for r in rows]
+        out = [self._chapter_from_row(r) for r in rows]
+        for ch in out:
+            ch["has_writing"] = self.chapter_has_writing(ch["id"])
+        return out
 
     def get_chapter(self, chapter_id: str) -> Optional[dict[str, Any]]:
         row = self._conn.execute(
@@ -546,7 +547,23 @@ class StoryDB:
         ).fetchone()
         if row is None:
             return None
-        return self._chapter_from_row(row)
+        ch = self._chapter_from_row(row)
+        ch["has_writing"] = self.chapter_has_writing(chapter_id)
+        return ch
+
+    def chapter_has_writing(self, chapter_id: str) -> bool:
+        """True if Saved to Manuscript or any beat has segment prose."""
+        row = self._conn.execute(
+            "SELECT has_official FROM chapters WHERE id = ?", (chapter_id,)
+        ).fetchone()
+        if row is None:
+            return False
+        if row["has_official"]:
+            return True
+        for beat in self.list_beats(chapter_id):
+            if (beat.get("prose") or "").strip():
+                return True
+        return False
 
     def create_chapter(
         self, data: dict[str, Any] | None = None, *, after_sort: int | None = None
@@ -560,7 +577,6 @@ class StoryDB:
             ).fetchone()[0]
             sort_order = int(max_order) + 1
         else:
-            # Insert after after_sort: shift following chapters
             self._conn.execute(
                 "UPDATE chapters SET sort_order = sort_order + 1 WHERE sort_order > ?",
                 (after_sort,),
@@ -573,34 +589,20 @@ class StoryDB:
         self._conn.execute(
             """
             INSERT INTO chapters (
-                id, sort_order, title_enc, pov_name_enc, purpose_enc,
-                turn_enc, hook_enc, subplot_tags_enc, has_official,
-                created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+                id, sort_order, title_enc, purpose_enc, summary_enc, setup_enc,
+                has_official, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)
             """,
             (
                 cid,
                 sort_order,
                 enc["title"],
-                enc["pov_name"],
                 enc["purpose"],
-                enc["turn"],
-                enc["hook"],
-                enc["subplot_tags"],
+                enc["summary"],
+                enc["setup"],
                 now,
                 now,
             ),
-        )
-        self._conn.execute(
-            "INSERT INTO chapter_scene(chapter_id, updated_at) VALUES (?, ?)",
-            (cid, now),
-        )
-        self._conn.execute(
-            """
-            INSERT INTO chapter_draft(chapter_id, updated_at, word_count)
-            VALUES (?, ?, 0)
-            """,
-            (cid, now),
         )
         self._conn.commit()
         self._renumber_chapters()
@@ -621,17 +623,14 @@ class StoryDB:
         self._conn.execute(
             """
             UPDATE chapters SET
-                title_enc=?, pov_name_enc=?, purpose_enc=?, turn_enc=?,
-                hook_enc=?, subplot_tags_enc=?, updated_at=?
+                title_enc=?, purpose_enc=?, summary_enc=?, setup_enc=?, updated_at=?
             WHERE id=?
             """,
             (
                 enc["title"],
-                enc["pov_name"],
                 enc["purpose"],
-                enc["turn"],
-                enc["hook"],
-                enc["subplot_tags"],
+                enc["summary"],
+                enc["setup"],
                 now,
                 chapter_id,
             ),
@@ -640,7 +639,10 @@ class StoryDB:
         return self.get_chapter(chapter_id)
 
     def delete_chapter(self, chapter_id: str) -> bool:
-        # Explicit cascade (SQLCipher may not enforce FK without PRAGMA)
+        if self.get_chapter(chapter_id) is None:
+            return False
+        if self.chapter_has_writing(chapter_id):
+            raise ValueError("chapter_has_writing")
         self._conn.execute(
             "DELETE FROM chat_messages WHERE thread_id IN "
             "(SELECT id FROM chat_threads WHERE chapter_id = ?)",
@@ -650,11 +652,9 @@ class StoryDB:
             "DELETE FROM chat_threads WHERE chapter_id = ?", (chapter_id,)
         )
         for table in (
-            "chapter_scene",
-            "chapter_draft",
+            "chapter_beats",
             "chapter_official",
             "chapter_versions",
-            "chapter_summaries",
         ):
             self._conn.execute(
                 f"DELETE FROM {table} WHERE chapter_id = ?", (chapter_id,)
@@ -697,111 +697,364 @@ class StoryDB:
             "updated_at": row["updated_at"],
         }
         for field in CHAPTER_ENC_FIELDS:
-            out[field] = self._dec(
-                row[f"{field}_enc"], "chapters", f"{field}_enc", cid
-            )
+            key = f"{field}_enc"
+            # Older DBs may lack setup_enc until migrate; treat missing as empty.
+            try:
+                blob = row[key]
+            except (IndexError, KeyError):
+                out[field] = ""
+                continue
+            out[field] = self._dec(blob, "chapters", key, cid)
         return out
 
-    # --- Canon snapshot ---
+    # --- Beats / segments ---
 
-    def get_canon_snapshot(self) -> Optional[dict[str, Any]]:
+    def list_beats(self, chapter_id: str) -> list[dict[str, Any]]:
+        rows = self._conn.execute(
+            """
+            SELECT * FROM chapter_beats
+            WHERE chapter_id = ?
+            ORDER BY sort_order ASC
+            """,
+            (chapter_id,),
+        ).fetchall()
+        return [self._beat_from_row(r) for r in rows]
+
+    def get_beat(self, beat_id: str) -> Optional[dict[str, Any]]:
         row = self._conn.execute(
-            "SELECT canon_snapshot_enc FROM story_canon WHERE id = 1"
-        ).fetchone()
-        if not row or not row["canon_snapshot_enc"]:
-            return None
-        raw = self._dec(
-            row["canon_snapshot_enc"], "story_canon", "canon_snapshot_enc", "1"
-        )
-        if not raw:
-            return None
-        try:
-            data = json.loads(raw)
-            return data if isinstance(data, dict) else None
-        except json.JSONDecodeError:
-            return None
-
-    def find_character_id_by_name(self, name: str) -> Optional[str]:
-        needle = (name or "").strip().lower()
-        if not needle:
-            return None
-        for ch in self.list_characters():
-            if (ch.get("name") or "").strip().lower() == needle:
-                return ch["id"]
-        return None
-
-    # --- Scene / draft / official / continuity ---
-
-    def get_scene(self, chapter_id: str) -> Optional[dict[str, Any]]:
-        row = self._conn.execute(
-            "SELECT * FROM chapter_scene WHERE chapter_id = ?", (chapter_id,)
+            "SELECT * FROM chapter_beats WHERE id = ?", (beat_id,)
         ).fetchone()
         if row is None:
             return None
-        out = {"chapter_id": chapter_id, "updated_at": row["updated_at"]}
-        for field in ("place", "goal", "obstacle", "pov", "time", "beats"):
-            out[field] = self._dec(
-                row[f"{field}_enc"], "chapter_scene", f"{field}_enc", chapter_id
-            )
-        return out
+        return self._beat_from_row(row)
 
-    def update_scene(
-        self, chapter_id: str, patch: dict[str, Any]
+    def create_beat(
+        self,
+        chapter_id: str,
+        data: dict[str, Any] | None = None,
+        *,
+        after_sort: int | None = None,
+    ) -> dict[str, Any]:
+        if self.get_chapter(chapter_id) is None:
+            raise ValueError("chapter not found")
+        data = data or {}
+        bid = str(uuid.uuid4())
+        now = _utcnow()
+        if after_sort is None:
+            max_order = self._conn.execute(
+                "SELECT COALESCE(MAX(sort_order), 0) FROM chapter_beats WHERE chapter_id = ?",
+                (chapter_id,),
+            ).fetchone()[0]
+            sort_order = int(max_order) + 1
+        else:
+            self._conn.execute(
+                """
+                UPDATE chapter_beats SET sort_order = sort_order + 1
+                WHERE chapter_id = ? AND sort_order > ?
+                """,
+                (chapter_id, after_sort),
+            )
+            sort_order = after_sort + 1
+        enc = {
+            f: self._enc(data.get(f), "chapter_beats", f"{f}_enc", bid)
+            for f in BEAT_ENC_FIELDS
+        }
+        self._conn.execute(
+            """
+            INSERT INTO chapter_beats (
+                id, chapter_id, sort_order, label_enc, brief_enc, notes_enc,
+                prose_enc, summary_enc, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                bid,
+                chapter_id,
+                sort_order,
+                enc["label"],
+                enc["brief"],
+                enc["notes"],
+                enc["prose"],
+                enc["summary"],
+                now,
+                now,
+            ),
+        )
+        self._conn.commit()
+        self._renumber_beats(chapter_id)
+        return self.get_beat(bid)  # type: ignore[return-value]
+
+    def update_beat(
+        self, beat_id: str, patch: dict[str, Any]
     ) -> Optional[dict[str, Any]]:
-        current = self.get_scene(chapter_id)
+        current = self.get_beat(beat_id)
         if current is None:
             return None
         merged = {**current, **patch}
         now = _utcnow()
+        enc = {
+            f: self._enc(merged.get(f), "chapter_beats", f"{f}_enc", beat_id)
+            for f in BEAT_ENC_FIELDS
+        }
         self._conn.execute(
             """
-            UPDATE chapter_scene SET
-                place_enc=?, goal_enc=?, obstacle_enc=?, pov_enc=?,
-                time_enc=?, beats_enc=?, updated_at=?
-            WHERE chapter_id=?
+            UPDATE chapter_beats SET
+                label_enc=?, brief_enc=?, notes_enc=?, prose_enc=?, summary_enc=?, updated_at=?
+            WHERE id=?
             """,
             (
-                self._enc(merged.get("place"), "chapter_scene", "place_enc", chapter_id),
-                self._enc(merged.get("goal"), "chapter_scene", "goal_enc", chapter_id),
-                self._enc(
-                    merged.get("obstacle"), "chapter_scene", "obstacle_enc", chapter_id
-                ),
-                self._enc(merged.get("pov"), "chapter_scene", "pov_enc", chapter_id),
-                self._enc(merged.get("time"), "chapter_scene", "time_enc", chapter_id),
-                self._enc(merged.get("beats"), "chapter_scene", "beats_enc", chapter_id),
+                enc["label"],
+                enc["brief"],
+                enc["notes"],
+                enc["prose"],
+                enc["summary"],
                 now,
-                chapter_id,
+                beat_id,
             ),
         )
         self._conn.commit()
-        return self.get_scene(chapter_id)
+        return self.get_beat(beat_id)
 
-    def get_draft(self, chapter_id: str) -> Optional[str]:
-        row = self._conn.execute(
-            "SELECT prose_enc FROM chapter_draft WHERE chapter_id = ?",
-            (chapter_id,),
-        ).fetchone()
-        if row is None:
-            return None
-        return self._dec(row["prose_enc"], "chapter_draft", "prose_enc", chapter_id)
-
-    def set_draft(self, chapter_id: str, prose: str) -> dict[str, Any]:
-        now = _utcnow()
-        words = len((prose or "").split())
-        blob = self._enc(prose, "chapter_draft", "prose_enc", chapter_id)
-        self._conn.execute(
-            """
-            INSERT INTO chapter_draft(chapter_id, prose_enc, updated_at, word_count)
-            VALUES (?, ?, ?, ?)
-            ON CONFLICT(chapter_id) DO UPDATE SET
-                prose_enc=excluded.prose_enc,
-                updated_at=excluded.updated_at,
-                word_count=excluded.word_count
-            """,
-            (chapter_id, blob, now, words),
+    def delete_beat(self, beat_id: str) -> bool:
+        beat = self.get_beat(beat_id)
+        if beat is None:
+            return False
+        chapter_id = beat["chapter_id"]
+        cur = self._conn.execute(
+            "DELETE FROM chapter_beats WHERE id = ?", (beat_id,)
         )
         self._conn.commit()
-        return {"chapter_id": chapter_id, "word_count": words, "updated_at": now}
+        if cur.rowcount > 0:
+            self._renumber_beats(chapter_id)
+            return True
+        return False
+
+    def reorder_beats(
+        self, chapter_id: str, ordered_ids: list[str]
+    ) -> list[dict[str, Any]]:
+        for i, bid in enumerate(ordered_ids, start=1):
+            self._conn.execute(
+                """
+                UPDATE chapter_beats SET sort_order = ?
+                WHERE id = ? AND chapter_id = ?
+                """,
+                (i, bid, chapter_id),
+            )
+        self._conn.commit()
+        return self.list_beats(chapter_id)
+
+    @staticmethod
+    def _beat_has_writing(beat: dict[str, Any] | None) -> bool:
+        if not beat:
+            return False
+        return bool(
+            (beat.get("prose") or "").strip() or (beat.get("summary") or "").strip()
+        )
+
+    def replace_beats(
+        self, chapter_id: str, beats: list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
+        """
+        Apply an AI beat list.
+
+        Never deletes beats that already have segment prose or a segment summary.
+        Matches existing rows by beat_id, then label, then position — so "add more
+        beats" without ids updates in place instead of wiping written segments.
+        """
+        if self.get_chapter(chapter_id) is None:
+            raise ValueError("chapter not found")
+        existing_list = self.list_beats(chapter_id)
+        existing = {b["id"]: b for b in existing_list}
+        unused: dict[str, dict[str, Any]] = dict(existing)
+        now = _utcnow()
+
+        def _claim(bid: str) -> dict[str, Any] | None:
+            return unused.pop(bid, None)
+
+        # Resolve each AI row → existing id (or None = insert).
+        resolved: list[tuple[dict[str, Any], str | None]] = []
+        for i, item in enumerate(beats):
+            bid = (item.get("beat_id") or item.get("id") or "").strip() or None
+            if bid and bid in unused:
+                _claim(bid)
+                resolved.append((item, bid))
+                continue
+            label_key = (item.get("label") or "").strip().casefold()
+            matched: str | None = None
+            if label_key:
+                for eid, eb in unused.items():
+                    if (eb.get("label") or "").strip().casefold() == label_key:
+                        matched = eid
+                        break
+            if matched:
+                _claim(matched)
+                resolved.append((item, matched))
+                continue
+            # Positional fallback: only claim EMPTY slots (never remap a written beat
+            # just because it shares an index with a newly proposed row).
+            if i < len(existing_list):
+                cand = existing_list[i]["id"]
+                if cand in unused and not self._beat_has_writing(unused[cand]):
+                    _claim(cand)
+                    resolved.append((item, cand))
+                    continue
+            resolved.append((item, None))
+
+        # Written beats the AI omitted — keep them (append after AI order).
+        orphans = [
+            b for b in existing_list
+            if b["id"] in unused and self._beat_has_writing(b)
+        ]
+        # Empty unused beats may be removed.
+        for bid, prev in list(unused.items()):
+            if self._beat_has_writing(prev):
+                continue
+            self._conn.execute("DELETE FROM chapter_beats WHERE id = ?", (bid,))
+            unused.pop(bid, None)
+
+        sort_i = 0
+
+        def _write_update(bid: str, item: dict[str, Any], prev: dict[str, Any], order: int) -> None:
+            label = item.get("label") if item.get("label") is not None else prev.get("label")
+            brief = item.get("brief") if item.get("brief") is not None else prev.get("brief")
+            # Never let Apply clear prose/summary; notes only if explicitly sent.
+            prose = item["prose"] if "prose" in item else prev.get("prose")
+            summary = item["summary"] if "summary" in item else prev.get("summary")
+            notes_val = item["notes"] if "notes" in item else prev.get("notes")
+            enc = {
+                "label": self._enc(label or "", "chapter_beats", "label_enc", bid),
+                "brief": self._enc(brief or "", "chapter_beats", "brief_enc", bid),
+                "notes": self._enc(notes_val or "", "chapter_beats", "notes_enc", bid),
+                "prose": self._enc(prose or "", "chapter_beats", "prose_enc", bid),
+                "summary": self._enc(summary or "", "chapter_beats", "summary_enc", bid),
+            }
+            self._conn.execute(
+                """
+                UPDATE chapter_beats SET
+                    sort_order=?, label_enc=?, brief_enc=?, notes_enc=?,
+                    prose_enc=?, summary_enc=?, updated_at=?
+                WHERE id=?
+                """,
+                (
+                    order,
+                    enc["label"],
+                    enc["brief"],
+                    enc["notes"],
+                    enc["prose"],
+                    enc["summary"],
+                    now,
+                    bid,
+                ),
+            )
+
+        for item, bid in resolved:
+            sort_i += 1
+            if bid and bid in existing:
+                _write_update(bid, item, existing[bid], sort_i)
+            else:
+                new_id = str(uuid.uuid4())
+                label = item.get("label") or ""
+                brief = item.get("brief") or ""
+                notes = item.get("notes") or ""
+                enc = {
+                    f: self._enc(item.get(f) or "", "chapter_beats", f"{f}_enc", new_id)
+                    for f in BEAT_ENC_FIELDS
+                }
+                enc["label"] = self._enc(label, "chapter_beats", "label_enc", new_id)
+                enc["brief"] = self._enc(brief, "chapter_beats", "brief_enc", new_id)
+                enc["notes"] = self._enc(notes, "chapter_beats", "notes_enc", new_id)
+                self._conn.execute(
+                    """
+                    INSERT INTO chapter_beats (
+                        id, chapter_id, sort_order, label_enc, brief_enc, notes_enc,
+                        prose_enc, summary_enc, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        new_id,
+                        chapter_id,
+                        sort_i,
+                        enc["label"],
+                        enc["brief"],
+                        enc["notes"],
+                        enc["prose"],
+                        enc["summary"],
+                        now,
+                        now,
+                    ),
+                )
+
+        for prev in orphans:
+            sort_i += 1
+            self._conn.execute(
+                "UPDATE chapter_beats SET sort_order = ?, updated_at = ? WHERE id = ?",
+                (sort_i, now, prev["id"]),
+            )
+
+        self._conn.commit()
+        return self.list_beats(chapter_id)
+
+    def _renumber_beats(self, chapter_id: str) -> None:
+        rows = self._conn.execute(
+            """
+            SELECT id FROM chapter_beats
+            WHERE chapter_id = ?
+            ORDER BY sort_order ASC
+            """,
+            (chapter_id,),
+        ).fetchall()
+        for i, row in enumerate(rows, start=1):
+            self._conn.execute(
+                "UPDATE chapter_beats SET sort_order = ? WHERE id = ?",
+                (i, row["id"]),
+            )
+        self._conn.commit()
+
+    def _beat_from_row(self, row: Any) -> dict[str, Any]:
+        bid = row["id"]
+        out: dict[str, Any] = {
+            "id": bid,
+            "chapter_id": row["chapter_id"],
+            "sort_order": row["sort_order"],
+            "created_at": row["created_at"],
+            "updated_at": row["updated_at"],
+        }
+        keys = set(row.keys()) if hasattr(row, "keys") else set()
+        for field in BEAT_ENC_FIELDS:
+            col = f"{field}_enc"
+            if keys and col not in keys:
+                out[field] = ""
+                continue
+            out[field] = self._dec(
+                row[col], "chapter_beats", col, bid
+            )
+        return out
+
+    def assemble_working_prose(self, chapter_id: str) -> str:
+        parts = []
+        for beat in self.list_beats(chapter_id):
+            prose = (beat.get("prose") or "").strip()
+            if prose:
+                parts.append(prose)
+        return "\n\n".join(parts)
+
+    def prior_segment_summaries(
+        self, chapter_id: str, before_beat_id: str
+    ) -> list[dict[str, Any]]:
+        """Summaries for beats before the given beat (reading order)."""
+        out = []
+        for beat in self.list_beats(chapter_id):
+            if beat["id"] == before_beat_id:
+                break
+            out.append(
+                {
+                    "sort_order": beat["sort_order"],
+                    "label": beat.get("label") or "",
+                    "summary": beat.get("summary") or "",
+                }
+            )
+        return out
+
+    # --- Official / continuity ---
 
     def get_official_prose(self, chapter_id: str) -> Optional[str]:
         row = self._conn.execute(
@@ -836,32 +1089,88 @@ class StoryDB:
         self._conn.commit()
         return {"rolling_notes": notes, "updated_at": now}
 
-    def get_chapter_summary(self, chapter_id: str) -> Optional[str]:
+    def get_character_evolution(self) -> dict[str, Any]:
         row = self._conn.execute(
-            "SELECT summary_enc FROM chapter_summaries WHERE chapter_id = ?",
-            (chapter_id,),
+            "SELECT character_evolution_enc, updated_at FROM continuity WHERE story_id = ?",
+            (self.story_id,),
         ).fetchone()
-        if row is None:
-            return None
-        return self._dec(
-            row["summary_enc"], "chapter_summaries", "summary_enc", chapter_id
+        empty = {
+            "as_of_chapter_id": None,
+            "as_of_sort_order": None,
+            "as_of_title": None,
+            "characters": {},
+            "updated_at": row["updated_at"] if row else None,
+        }
+        if row is None or not row["character_evolution_enc"]:
+            return empty
+        raw = self._dec(
+            row["character_evolution_enc"],
+            "continuity",
+            "character_evolution_enc",
+            self.story_id,
         )
+        if not raw:
+            return empty
+        try:
+            data = json.loads(raw)
+            if not isinstance(data, dict):
+                return empty
+            chars = data.get("characters") or {}
+            if not isinstance(chars, dict):
+                chars = {}
+            return {
+                "as_of_chapter_id": data.get("as_of_chapter_id"),
+                "as_of_sort_order": data.get("as_of_sort_order"),
+                "as_of_title": data.get("as_of_title"),
+                "characters": {str(k): str(v) if v is not None else "" for k, v in chars.items()},
+                "updated_at": row["updated_at"],
+            }
+        except json.JSONDecodeError:
+            return empty
 
-    def set_chapter_summary(self, chapter_id: str, summary: str) -> dict[str, Any]:
+    def set_character_evolution(self, payload: dict[str, Any]) -> dict[str, Any]:
         now = _utcnow()
-        blob = self._enc(summary, "chapter_summaries", "summary_enc", chapter_id)
+        clean = {
+            "as_of_chapter_id": payload.get("as_of_chapter_id"),
+            "as_of_sort_order": payload.get("as_of_sort_order"),
+            "as_of_title": payload.get("as_of_title"),
+            "characters": payload.get("characters") or {},
+        }
+        blob = self._enc(
+            json.dumps(clean, ensure_ascii=False),
+            "continuity",
+            "character_evolution_enc",
+            self.story_id,
+        )
         self._conn.execute(
             """
-            INSERT INTO chapter_summaries(chapter_id, summary_enc, updated_at)
-            VALUES (?, ?, ?)
-            ON CONFLICT(chapter_id) DO UPDATE SET
-                summary_enc=excluded.summary_enc,
-                updated_at=excluded.updated_at
+            UPDATE continuity SET character_evolution_enc = ?, updated_at = ?
+            WHERE story_id = ?
             """,
-            (chapter_id, blob, now),
+            (blob, now, self.story_id),
         )
         self._conn.commit()
-        return {"chapter_id": chapter_id, "summary": summary, "updated_at": now}
+        return self.get_character_evolution()
+
+    def get_continuity(self) -> dict[str, Any]:
+        return {
+            "rolling_notes": self.get_rolling_notes() or "",
+            "character_evolution": self.get_character_evolution(),
+        }
+
+    # Compatibility aliases used during cutover by older call sites
+    def get_chapter_summary(self, chapter_id: str) -> Optional[str]:
+        ch = self.get_chapter(chapter_id)
+        return (ch or {}).get("summary")
+
+    def set_chapter_summary(self, chapter_id: str, summary: str) -> dict[str, Any]:
+        result = self.update_chapter(chapter_id, {"summary": summary})
+        return {
+            "chapter_id": chapter_id,
+            "summary": summary,
+            "updated_at": (result or {}).get("updated_at"),
+        }
+
 
     # --- Chat threads / messages ---
 

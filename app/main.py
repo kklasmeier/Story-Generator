@@ -13,6 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from app import config
 from app.api.routes import router
 from app.ops_log import configure, ops_log
+from app.services.cutover import wipe_pre_segment_stories
 from app.services.sessions import store
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -22,6 +23,7 @@ STATIC_DIR = Path(__file__).parent / "static"
 async def lifespan(app: FastAPI):
     configure(sink_only=False)
     config.ensure_data_dirs()
+    wipe_pre_segment_stories()
     ops_log(event="startup", msg="startup", ok=True)
     stop = asyncio.Event()
 

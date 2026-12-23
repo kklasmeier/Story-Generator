@@ -1,4 +1,90 @@
 (() => {
+  const THEME_KEY = "sb-theme";
+  // localStorage so a second desktop tab can share the unlock instead of
+  // replacing the server session and bouncing the first tab to the list.
+  const SESSION_KEY = "sb-session";
+
+  function persistSession() {
+    try {
+      if (state.token && state.storyId) {
+        localStorage.setItem(SESSION_KEY, JSON.stringify({
+          storyId: state.storyId,
+          token: state.token,
+          tab: state.tab,
+          chapterId: state.chapterId,
+          chapterReturn: state.chapterReturn,
+          stage: state.stage,
+        }));
+      } else {
+        localStorage.removeItem(SESSION_KEY);
+      }
+    } catch (_) { /* private mode / quota */ }
+    try { sessionStorage.removeItem(SESSION_KEY); } catch (_) { /* migrate away */ }
+  }
+
+  function clearPersistedSession() {
+    try { localStorage.removeItem(SESSION_KEY); } catch (_) { /* ignore */ }
+    try { sessionStorage.removeItem(SESSION_KEY); } catch (_) { /* ignore */ }
+  }
+
+  function readPersistedSession() {
+    try {
+      const raw = localStorage.getItem(SESSION_KEY) || sessionStorage.getItem(SESSION_KEY);
+      if (!raw) return null;
+      const saved = JSON.parse(raw);
+      if (!saved || !saved.storyId || !saved.token) return null;
+      return saved;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function adoptPersistedToken() {
+    const saved = readPersistedSession();
+    if (!saved) return false;
+    if (state.storyId && saved.storyId !== state.storyId) return false;
+    state.storyId = saved.storyId;
+    state.token = saved.token;
+    return true;
+  }
+
+  function resolveTheme(pref) {
+    const p = pref === "light" || pref === "dark" || pref === "system" ? pref : "system";
+    if (p === "light" || p === "dark") return p;
+    return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  }
+
+  function getThemePref() {
+    try {
+      const v = localStorage.getItem(THEME_KEY);
+      return v === "light" || v === "dark" || v === "system" ? v : "system";
+    } catch (_) {
+      return "system";
+    }
+  }
+
+  function applyTheme(pref) {
+    const p = pref === "light" || pref === "dark" || pref === "system" ? pref : "system";
+    try {
+      localStorage.setItem(THEME_KEY, p);
+    } catch (_) { /* ignore */ }
+    const resolved = resolveTheme(p);
+    document.documentElement.setAttribute("data-theme", resolved);
+    document.documentElement.style.colorScheme = resolved;
+    ["s_ui_theme", "s_ui_theme_locked"].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el && el.value !== p) el.value = p;
+    });
+  }
+
+  function syncThemeControls() {
+    const p = getThemePref();
+    ["s_ui_theme", "s_ui_theme_locked"].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.value = p;
+    });
+  }
+
   const state = {
     stories: [],
     storyId: null,
@@ -11,10 +97,14 @@
     selectedVersion: null,
     saveTimer: null,
     pollTimer: null,
+    heartbeatTimer: null,
+    copySourceId: null,
+    copySourcePasswordless: false,
     jobId: null,
     abort: null,
     pendingParsed: null,
     pendingJobType: null,
+    pendingChapterId: null,
     pendingProse: null,
     lastDoneWasCutoff: false,
     aiBusy: false,
@@ -22,10 +112,21 @@
     aiStartedAt: null,
     chatDrawerOpen: false,
     lastChatScope: null,
-    outlineOptOpen: false,
-    castOptOpen: false,
+    // After explicit Clear chat, do not re-seed from Intake/Cast handoff.
+    skipHandoffScopes: {},
+    selectedBeatId: null,
+    beats: [],
+    chapterMeta: null,
     expandSource: null,
     pendingNotesDelta: null,
+    pendingEvo: null,
+    draftSelfReview: false,
+    pendingSelfReview: false,
+    selectionRewrite: null,
+    rewriteUndo: [],
+    rewriteRedo: [],
+    rewriteFlashTimer: null,
+    rewriteHighlight: null, // { start, end } persistent yellow mark in Edit
     tts: {
       abort: null,
       audio: null,
@@ -33,10 +134,21 @@
       mediaSource: null,
       timer: null,
       startedAt: null,
+      pausedAt: null,
+      pausedTotal: 0,
       label: "",
       lastRequest: null,
+      playId: 0,
+      queue: null, // [{ chapterId, label, source, beatId, text? }]
+      queueIndex: 0,
+      playbackStarted: false,
+      paused: false,
+      savedSelection: null, // last non-empty read-from selection (click clears native sel)
     },
   };
+
+  // Keep each Kokoro stream short so MediaSource doesn't hit QuotaExceeded (~10–15 min).
+  const TTS_CHUNK_CHARS = 2200;
 
   const HANDOFF_CHAIN = {
     cast: ["intake"],
@@ -46,31 +158,28 @@
   const UPDATE_LABELS = {
     intake: "Apply",
     cast: "Apply",
-    outline: "Apply",
-    continuity: "Apply",
-    chapter_plan: "Apply plan to form",
-    chapter_write: "Apply revision to draft",
+    outline: "Apply chapter suggestions",
+    chapter_plan: "Apply beats to list",
+    chapter_write: "Apply revision to this segment",
   };
 
+  // Continuity is form-only (no chat). Manuscript / Full story / AI log / Settings also off.
   const TAB_SCOPE = {
     intake: "intake",
     cast: "cast",
     outline: "outline",
-    continuity: "continuity",
     chapter: "chapter",
   };
   const CHAT_JOB = {
     intake: "intake_chat",
     cast: "cast_chat",
     outline: "outline_chat",
-    continuity: "continuity_chat",
     chapter: null, // depends on stage
   };
   const EXTRACT_JOB = {
     intake: "intake_extract",
     cast: "cast_extract",
     outline: "outline_extract",
-    continuity: "continuity_notes_extract",
     chapter: null,
   };
 
@@ -93,6 +202,35 @@
     return body;
   }
 
+  function isMobileShell() {
+    return window.matchMedia("(max-width: 900px)").matches;
+  }
+
+  function syncMobileChrome() {
+    const unlocked = !$("chromeUnlocked").classList.contains("hidden");
+    const chatOn = !!TAB_SCOPE[state.tab];
+    document.body.classList.toggle("m-unlocked", unlocked);
+    document.body.classList.toggle("m-chapter", state.tab === "chapter");
+    document.body.classList.toggle("m-no-chat", !chatOn);
+    document.body.classList.toggle("m-chat-open", !!state.chatDrawerOpen && isMobileShell());
+
+    document.querySelectorAll("#mTabbar button[data-tab]").forEach((b) => {
+      const onMs = state.tab === "fullstory" && b.dataset.tab === "manuscript";
+      b.classList.toggle("on", b.dataset.tab === state.tab || onMs);
+    });
+    if (["continuity", "ailog", "settings", "chapter"].includes(state.tab)) {
+      document.querySelectorAll("#mTabbar button[data-tab]").forEach((b) => b.classList.remove("on"));
+    }
+
+    document.querySelectorAll("[data-read-mode]").forEach((b) => {
+      b.classList.toggle(
+        "on",
+        (state.tab === "manuscript" && b.dataset.readMode === "manuscript")
+          || (state.tab === "fullstory" && b.dataset.readMode === "fullstory"),
+      );
+    });
+  }
+
   function show(view) {
     ["viewList", "viewCreate", "viewUnlock", "viewStory"].forEach((id) => {
       $(id).classList.toggle("active", id === view);
@@ -101,6 +239,8 @@
     const unlocked = view === "viewStory";
     $("chromeLocked").classList.toggle("hidden", unlocked);
     $("chromeUnlocked").classList.toggle("hidden", !unlocked);
+    if (!unlocked) setChatDrawer(false);
+    syncMobileChrome();
   }
 
   function setLockUi(unlocked) {
@@ -132,10 +272,51 @@
     $("aiStatusWrap").classList.toggle("busy", state.aiBusy && text !== "Idle");
   }
 
+  const CHAT_H_KEY = "sb-chat-sheet-height-px";
+
+  function readStoredChatHeight() {
+    try {
+      const local = localStorage.getItem(CHAT_H_KEY);
+      if (local) return parseFloat(local);
+    } catch (_) { /* ignore */ }
+    try {
+      const session = sessionStorage.getItem(CHAT_H_KEY);
+      if (session) return parseFloat(session);
+    } catch (_) { /* ignore */ }
+    return null;
+  }
+
+  function applyChatSheetHeight(px) {
+    const phoneH = window.innerHeight || 800;
+    const min = Math.max(220, phoneH * 0.28);
+    const max = phoneH * 0.92;
+    const h = Math.min(max, Math.max(min, px));
+    document.documentElement.style.setProperty("--m-chat-h", `${h}px`);
+    try { localStorage.setItem(CHAT_H_KEY, String(h)); } catch (_) {}
+    try { sessionStorage.setItem(CHAT_H_KEY, String(h)); } catch (_) {}
+    return h;
+  }
+
+  function restoreChatSheetHeight() {
+    const stored = readStoredChatHeight();
+    if (stored && !Number.isNaN(stored)) applyChatSheetHeight(stored);
+    else applyChatSheetHeight((window.innerHeight || 800) * 0.7);
+  }
+
   function setChatDrawer(open) {
     state.chatDrawerOpen = !!open;
-    $("split").classList.toggle("chat-drawer-open", state.chatDrawerOpen);
-    $("btnChatExpand").textContent = state.chatDrawerOpen ? "Dock chat" : "Expand chat";
+    if (isMobileShell()) {
+      if (open) restoreChatSheetHeight();
+      $("split").classList.toggle("chat-sheet-open", state.chatDrawerOpen);
+      $("split").classList.remove("chat-drawer-open");
+    } else {
+      $("split").classList.toggle("chat-drawer-open", state.chatDrawerOpen);
+      $("split").classList.remove("chat-sheet-open");
+      if ($("btnChatExpand")) {
+        $("btnChatExpand").textContent = state.chatDrawerOpen ? "Dock chat" : "Expand chat";
+      }
+    }
+    syncMobileChrome();
   }
 
   function updateFieldsLabel() {
@@ -173,6 +354,8 @@
 
   function autogrow(el) {
     if (!el || el.tagName !== "TEXTAREA") return;
+    // Chapter draft is a fixed scrollable editor — never grow the page.
+    if (el.classList.contains("draft-editor") || el.id === "f_segment") return;
     el.style.height = "auto";
     el.style.height = `${Math.max(el.scrollHeight, 40)}px`;
   }
@@ -309,20 +492,66 @@
     s = s.replace(/(?<!_)_(?!_)(.+?)(?<!_)_(?!_)/g, "<em>$1</em>");
     // links [text](url) — only http(s)
     s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
-    // unordered lists
-    s = s.replace(/(^|\n)((?:[-*+][ \t]+.+(?:\n|$))+)/g, (_, lead, block) => {
-      const items = block.trim().split(/\n/).map((line) =>
-        line.replace(/^[-*+][ \t]+/, "").trim()
-      ).filter(Boolean);
-      return `${lead}<ul>${items.map((i) => `<li>${i}</li>`).join("")}</ul>\n`;
-    });
-    // ordered lists
-    s = s.replace(/(^|\n)((?:\d+\.[ \t]+.+(?:\n|$))+)/g, (_, lead, block) => {
-      const items = block.trim().split(/\n/).map((line) =>
-        line.replace(/^\d+\.[ \t]+/, "").trim()
-      ).filter(Boolean);
-      return `${lead}<ol>${items.map((i) => `<li>${i}</li>`).join("")}</ol>\n`;
-    });
+    // Lists: line scan so blank lines / continuations stay one <ul>/<ol>.
+    // (Models often emit "1. …\n\n1. …" or wrap lines under an item.)
+    s = (() => {
+      const lines = s.split("\n");
+      const out = [];
+      let i = 0;
+      const isUl = (ln) => /^[ \t]*[-*+][ \t]+/.test(ln);
+      const isOl = (ln) => /^[ \t]*\d+[.)][ \t]+/.test(ln);
+      const ulText = (ln) => ln.replace(/^[ \t]*[-*+][ \t]+/, "").trim();
+      const olText = (ln) => ln.replace(/^[ \t]*\d+[.)][ \t]+/, "").trim();
+      // Indented wrap line belonging to the current item (not a new marker).
+      const isCont = (ln) => /^[ \t]+\S/.test(ln) && !isUl(ln) && !isOl(ln);
+      while (i < lines.length) {
+        if (isUl(lines[i]) || isOl(lines[i])) {
+          const ordered = isOl(lines[i]);
+          const items = [];
+          while (i < lines.length) {
+            const ln = lines[i];
+            if (ordered ? isOl(ln) : isUl(ln)) {
+              items.push(ordered ? olText(ln) : ulText(ln));
+              i += 1;
+              continue;
+            }
+            // Continuation / nested bullets under the current item
+            if (items.length && (isCont(ln) || (ordered && isUl(ln)))) {
+              const extra = isUl(ln) ? `• ${ulText(ln)}` : ln.trim();
+              items[items.length - 1] += `<br>${extra}`;
+              i += 1;
+              continue;
+            }
+            // Allow blank lines inside a list; stop on other content.
+            if (/^[ \t]*$/.test(ln)) {
+              let j = i + 1;
+              while (j < lines.length && /^[ \t]*$/.test(lines[j])) j += 1;
+              if (j < lines.length && (ordered ? isOl(lines[j]) : isUl(lines[j]))) {
+                i = j;
+                continue;
+              }
+              // Blank + continuation still belongs to current item
+              if (j < lines.length && items.length && (isCont(lines[j]) || (ordered && isUl(lines[j])))) {
+                i = j;
+                continue;
+              }
+            }
+            break;
+          }
+          const tag = ordered ? "ol" : "ul";
+          out.push(
+            `<${tag}>${items.filter(Boolean).map((t) => `<li>${t}</li>`).join("")}</${tag}>`,
+          );
+          continue;
+        }
+        out.push(lines[i]);
+        i += 1;
+      }
+      return out.join("\n");
+    })();
+    // Merge adjacent lists (models restart at 1. after blank lines / soft breaks)
+    s = s.replace(/<\/ol>(?:\s|<br\s*\/?>)*<ol>/g, "");
+    s = s.replace(/<\/ul>(?:\s|<br\s*\/?>)*<ul>/g, "");
     // GFM tables: | a | b |\n| --- | --- |\n| 1 | 2 |
     s = s.replace(
       /(^|\n)(\|[^\n]+\|\r?\n\|[ \t:|\-]+\|\r?\n(?:\|[^\n]+\|\r?\n?)*)/g,
@@ -377,7 +606,7 @@
     if (!meter) {
       fill.style.width = "0%";
       label.textContent = "Pack —";
-      wrap.className = "meter";
+      wrap.className = "meter empty";
       return;
     }
     const pct = Math.min(100, Math.round((meter.ratio || 0) * 100));
@@ -413,7 +642,13 @@
     }
   }
 
-  function setTtsBar({ text, warn = false, showRetry = false, showStop = true } = {}) {
+  function setTtsBar({
+    text,
+    warn = false,
+    showRetry = false,
+    showStop = true,
+    showTransport = false,
+  } = {}) {
     const bar = $("ttsBar");
     if (!bar) return;
     if (!text) {
@@ -423,18 +658,32 @@
     bar.classList.toggle("warn", !!warn);
     bar.classList.remove("hidden");
     $("ttsStatus").textContent = text;
-    $("btnTtsStop").hidden = !showStop;
-    $("btnTtsRetry").hidden = !showRetry;
+    if ($("btnTtsStop")) $("btnTtsStop").hidden = !showStop;
+    if ($("btnTtsRetry")) $("btnTtsRetry").hidden = !showRetry;
+    const transport = !!showTransport && !warn;
+    if ($("btnTtsPause")) {
+      $("btnTtsPause").hidden = !transport;
+      $("btnTtsPause").textContent = state.tts.paused ? "Resume" : "Pause";
+    }
+    if ($("btnTtsBack")) $("btnTtsBack").hidden = !transport;
+    if ($("btnTtsRestart")) $("btnTtsRestart").hidden = !transport;
   }
 
-  function stopTts({ clearStatus = true } = {}) {
+  function stopTts({ clearStatus = true, keepQueue = false } = {}) {
     const t = state.tts;
+    t.playId += 1;
     if (t.abort) {
       try { t.abort.abort(); } catch {}
       t.abort = null;
     }
     if (t.audio) {
-      try { t.audio.pause(); } catch {}
+      try {
+        t.audio.onended = null;
+        t.audio.onerror = null;
+        t.audio.pause();
+        t.audio.removeAttribute("src");
+        t.audio.load();
+      } catch {}
       t.audio = null;
     }
     if (t.mediaSource && t.mediaSource.readyState === "open") {
@@ -450,24 +699,54 @@
       t.timer = null;
     }
     t.startedAt = null;
+    t.pausedAt = null;
+    t.pausedTotal = 0;
     t.label = "";
+    t.playbackStarted = false;
+    t.paused = false;
+    if (!keepQueue) {
+      t.queue = null;
+      t.queueIndex = 0;
+    }
     if (clearStatus) setTtsBar({ text: "" });
+  }
+
+  function ttsElapsedMs() {
+    if (!state.tts.startedAt) return 0;
+    const pausedTotal = state.tts.pausedTotal || 0;
+    if (state.tts.paused && state.tts.pausedAt) {
+      return Math.max(0, state.tts.pausedAt - state.tts.startedAt - pausedTotal);
+    }
+    return Math.max(0, Date.now() - state.tts.startedAt - pausedTotal);
+  }
+
+  function refreshTtsStatusBar() {
+    if (!state.tts.startedAt) return;
+    const q = state.tts.queue;
+    const qi = state.tts.queueIndex;
+    const part = (q && q.length > 1) ? ` (${qi + 1}/${q.length})` : "";
+    const pauseNote = state.tts.paused ? " · paused" : "";
+    setTtsBar({
+      text: `Speaking ${state.tts.label || "passage"}${part}… ${fmtElapsed(ttsElapsedMs())}${pauseNote}`,
+      showStop: true,
+      showRetry: false,
+      showTransport: true,
+    });
   }
 
   function startTtsElapsed(label) {
     state.tts.label = label || "passage";
+    // Only reset the clock when starting fresh playback for this item.
     state.tts.startedAt = Date.now();
-    const tick = () => {
-      if (!state.tts.startedAt) return;
-      setTtsBar({
-        text: `Speaking ${state.tts.label}… ${fmtElapsed(Date.now() - state.tts.startedAt)}`,
-        showStop: true,
-        showRetry: false,
-      });
-    };
-    tick();
+    state.tts.pausedAt = null;
+    state.tts.pausedTotal = 0;
+    state.tts.paused = false;
+    refreshTtsStatusBar();
     if (state.tts.timer) clearInterval(state.tts.timer);
-    state.tts.timer = setInterval(tick, 500);
+    state.tts.timer = setInterval(() => {
+      if (state.tts.paused) return; // freeze display while paused
+      refreshTtsStatusBar();
+    }, 500);
   }
 
   function canStreamMp3() {
@@ -479,16 +758,14 @@
     }
   }
 
-  async function playStreamingMp3(res, ctrl) {
-    const mediaSource = new MediaSource();
-    const url = URL.createObjectURL(mediaSource);
-    state.tts.mediaSource = mediaSource;
-    state.tts.objectUrl = url;
-    const audio = new Audio();
+  function bindAudioTransport(audio, playId, onEnded) {
     state.tts.audio = audio;
-    audio.src = url;
-    audio.onended = () => stopTts();
+    audio.onended = () => {
+      if (playId !== state.tts.playId) return;
+      if (typeof onEnded === "function") onEnded();
+    };
     audio.onerror = () => {
+      if (playId !== state.tts.playId) return;
       stopTts({ clearStatus: false });
       setTtsBar({
         text: "Playback failed.",
@@ -497,22 +774,48 @@
         showRetry: true,
       });
     };
+  }
+
+  async function playStreamingMp3(res, ctrl, playId, onEnded) {
+    const mediaSource = new MediaSource();
+    const url = URL.createObjectURL(mediaSource);
+    state.tts.mediaSource = mediaSource;
+    state.tts.objectUrl = url;
+    const audio = new Audio();
+    bindAudioTransport(audio, playId, onEnded);
+    audio.src = url;
 
     await new Promise((resolve, reject) => {
       mediaSource.addEventListener("sourceopen", () => resolve(), { once: true });
       mediaSource.addEventListener("error", () => reject(new Error("MediaSource error")), { once: true });
     });
-    if (ctrl.signal.aborted) return;
+    if (ctrl.signal.aborted || playId !== state.tts.playId) return;
 
     const sb = mediaSource.addSourceBuffer("audio/mpeg");
     const reader = res.body.getReader();
     const queue = [];
     let pumping = false;
     let streamDone = false;
-    let started = false;
+    let evicting = false;
+
+    const tryEvictPlayed = () => {
+      if (evicting || sb.updating || !audio) return false;
+      try {
+        const ct = audio.currentTime || 0;
+        if (ct < 2 || !sb.buffered.length) return false;
+        const end = Math.max(0, ct - 1);
+        if (end <= 0.5) return false;
+        evicting = true;
+        sb.remove(0, end);
+        return true;
+      } catch {
+        evicting = false;
+        return false;
+      }
+    };
 
     const pump = () => {
-      if (pumping || sb.updating || ctrl.signal.aborted) return;
+      if (pumping || sb.updating || ctrl.signal.aborted || playId !== state.tts.playId) return;
       if (!queue.length) {
         if (streamDone && mediaSource.readyState === "open") {
           try { mediaSource.endOfStream(); } catch {}
@@ -525,21 +828,39 @@
         sb.appendBuffer(chunk);
       } catch (e) {
         pumping = false;
+        queue.unshift(chunk);
+        if (e && (e.name === "QuotaExceededError" || /quota/i.test(String(e.message || "")))) {
+          if (tryEvictPlayed()) return;
+        }
         throw e;
       }
     };
 
     sb.addEventListener("updateend", () => {
       pumping = false;
-      if (!started && audio.paused) {
-        started = true;
+      evicting = false;
+      if (playId !== state.tts.playId) return;
+      if (!state.tts.playbackStarted && audio.paused && !state.tts.paused) {
+        state.tts.playbackStarted = true;
         startTtsElapsed(state.tts.label || "passage");
         audio.play().catch(() => {});
       }
-      try { pump(); } catch {}
+      try { pump(); } catch (e) {
+        if (playId !== state.tts.playId) return;
+        if (state.tts.playbackStarted) {
+          setTtsBar({
+            text: "Stream interrupted. Pause/Restart, or Retry this chapter.",
+            warn: true,
+            showStop: true,
+            showRetry: true,
+            showTransport: true,
+          });
+        }
+      }
     });
 
     while (true) {
+      if (ctrl.signal.aborted || playId !== state.tts.playId) return;
       const { done, value } = await reader.read();
       if (done) {
         streamDone = true;
@@ -553,79 +874,135 @@
     }
   }
 
-  async function playBufferedMp3(res, ctrl) {
+  async function playBufferedMp3(res, ctrl, playId, onEnded) {
     const blob = await res.blob();
-    if (ctrl.signal.aborted) return;
+    if (ctrl.signal.aborted || playId !== state.tts.playId) return;
     const url = URL.createObjectURL(blob);
     state.tts.objectUrl = url;
     const audio = new Audio(url);
-    state.tts.audio = audio;
-    audio.onended = () => stopTts();
-    audio.onerror = () => {
-      stopTts({ clearStatus: false });
-      setTtsBar({
-        text: "Playback failed.",
-        warn: true,
-        showStop: false,
-        showRetry: true,
-      });
-    };
+    bindAudioTransport(audio, playId, onEnded);
+    state.tts.playbackStarted = true;
     startTtsElapsed(state.tts.label || "passage");
     await audio.play();
   }
 
-  async function speakChapter({ source, chapterId, label }) {
-    if (!state.storyId || !state.token || !chapterId) return;
-    stopTts({ clearStatus: false });
-    const req = { source, chapterId, label };
-    state.tts.lastRequest = req;
-    state.tts.label = label || "passage";
-    setTtsBar({ text: "Connecting to read-aloud on PC…", showStop: true, showRetry: false });
+  async function fetchTtsSpeech(speechBody, ctrl) {
+    const res = await fetch(`/api/stories/${state.storyId}/tts/speech`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Session-Token": state.token,
+      },
+      body: JSON.stringify(speechBody),
+      signal: ctrl.signal,
+    });
+    if (!res.ok) {
+      let detail = "";
+      try {
+        const body = await res.json();
+        detail = body.detail || "";
+      } catch {}
+      throw new Error(detail || `HTTP ${res.status}`);
+    }
+    return res;
+  }
+
+  function advanceTtsQueue(playId) {
+    if (playId !== state.tts.playId) return;
+    const q = state.tts.queue;
+    if (!q || !q.length) {
+      stopTts();
+      return;
+    }
+    const next = state.tts.queueIndex + 1;
+    if (next >= q.length) {
+      stopTts(); // hide the bar when reading completes
+      return;
+    }
+    state.tts.queueIndex = next;
+    playTtsQueueItem(playId);
+  }
+
+  async function playTtsQueueItem(playId) {
+    if (playId !== state.tts.playId) return;
+    const q = state.tts.queue;
+    const item = q && q[state.tts.queueIndex];
+    if (!item) {
+      stopTts();
+      return;
+    }
+    // Tear down prior audio without clearing the queue / bumping playId.
+    if (state.tts.abort) {
+      try { state.tts.abort.abort(); } catch {}
+      state.tts.abort = null;
+    }
+    if (state.tts.audio) {
+      try {
+        state.tts.audio.onended = null;
+        state.tts.audio.onerror = null;
+        state.tts.audio.pause();
+        state.tts.audio.removeAttribute("src");
+        state.tts.audio.load();
+      } catch {}
+      state.tts.audio = null;
+    }
+    if (state.tts.mediaSource && state.tts.mediaSource.readyState === "open") {
+      try { state.tts.mediaSource.endOfStream(); } catch {}
+    }
+    state.tts.mediaSource = null;
+    if (state.tts.objectUrl) {
+      try { URL.revokeObjectURL(state.tts.objectUrl); } catch {}
+      state.tts.objectUrl = null;
+    }
+    state.tts.playbackStarted = false;
+    state.tts.paused = false;
+    state.tts.label = item.label || "passage";
+    setTtsBar({
+      text: `Connecting to read-aloud… ${item.label || ""}`,
+      showStop: true,
+      showRetry: false,
+      showTransport: false,
+    });
     const ctrl = new AbortController();
     state.tts.abort = ctrl;
+    const speechBody = {
+      source: item.source || "official",
+      chapter_id: item.chapterId,
+      beat_id: item.beatId || null,
+      from_here: false,
+    };
+    if (item.text) speechBody.text = item.text;
+    const onEnded = () => advanceTtsQueue(playId);
     try {
-      const res = await fetch(`/api/stories/${state.storyId}/tts/speech`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-Session-Token": state.token,
-        },
-        body: JSON.stringify({ source, chapter_id: chapterId }),
-        signal: ctrl.signal,
-      });
-      if (!res.ok) {
-        let detail = "";
-        try {
-          const body = await res.json();
-          detail = body.detail || "";
-        } catch {}
-        throw new Error(detail || `HTTP ${res.status}`);
-      }
-      if (ctrl.signal.aborted) return;
-      setTtsBar({ text: "Starting playback…", showStop: true, showRetry: false });
+      const res = await fetchTtsSpeech(speechBody, ctrl);
+      if (ctrl.signal.aborted || playId !== state.tts.playId) return;
+      setTtsBar({ text: "Starting playback…", showStop: true, showRetry: false, showTransport: false });
       if (canStreamMp3() && res.body) {
         try {
-          await playStreamingMp3(res, ctrl);
+          await playStreamingMp3(res, ctrl, playId, onEnded);
           return;
-        } catch {
-          // Body may already be consumed — re-fetch for buffered fallback
-          if (ctrl.signal.aborted) return;
-          const res2 = await fetch(`/api/stories/${state.storyId}/tts/speech`, {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              "X-Session-Token": state.token,
-            },
-            body: JSON.stringify({ source, chapter_id: chapterId }),
-            signal: ctrl.signal,
-          });
-          if (!res2.ok) throw new Error(`HTTP ${res2.status}`);
-          await playBufferedMp3(res2, ctrl);
+        } catch (streamErr) {
+          if (ctrl.signal.aborted || playId !== state.tts.playId) return;
+          // Never start a second concurrent reader after audio already began.
+          if (state.tts.playbackStarted) {
+            setTtsBar({
+              text: "Stream interrupted. Pause/Restart, or Retry this chapter.",
+              warn: true,
+              showStop: true,
+              showRetry: true,
+              showTransport: true,
+            });
+            return;
+          }
+          const res2 = await fetchTtsSpeech(speechBody, ctrl);
+          if (ctrl.signal.aborted || playId !== state.tts.playId) return;
+          await playBufferedMp3(res2, ctrl, playId, onEnded);
           return;
         }
       }
-      await playBufferedMp3(res, ctrl);
+      await playBufferedMp3(res, ctrl, playId, onEnded);
     } catch (e) {
+      if (playId !== state.tts.playId) return;
       if (e && e.name === "AbortError") {
         stopTts();
         return;
@@ -638,8 +1015,313 @@
         showRetry: true,
       });
     } finally {
-      state.tts.abort = null;
+      if (playId === state.tts.playId) state.tts.abort = null;
     }
+  }
+
+  function splitProseForTts(text, maxChars = TTS_CHUNK_CHARS) {
+    const t = String(text || "").replace(/\r\n/g, "\n").trim();
+    if (!t) return [];
+    if (t.length <= maxChars) return [t];
+    const paras = t.split(/\n\n+/);
+    const chunks = [];
+    let buf = "";
+    const flush = () => {
+      if (buf) {
+        chunks.push(buf);
+        buf = "";
+      }
+    };
+    const pushHard = (s) => {
+      for (let i = 0; i < s.length; i += maxChars) {
+        chunks.push(s.slice(i, i + maxChars));
+      }
+    };
+    for (const p of paras) {
+      if (!p) continue;
+      if (!buf) {
+        if (p.length <= maxChars) buf = p;
+        else pushHard(p);
+        continue;
+      }
+      if (buf.length + 2 + p.length <= maxChars) {
+        buf += `\n\n${p}`;
+      } else {
+        flush();
+        if (p.length <= maxChars) buf = p;
+        else pushHard(p);
+      }
+    }
+    flush();
+    return chunks;
+  }
+
+  function expandTextToQueueItems({
+    text,
+    source,
+    chapterId,
+    beatId,
+    baseLabel,
+  }) {
+    const parts = splitProseForTts(text);
+    if (!parts.length) return [];
+    return parts.map((part, i) => ({
+      source: source || "official",
+      chapterId,
+      beatId: beatId || null,
+      text: part,
+      label: parts.length > 1
+        ? `${baseLabel || "passage"} · part ${i + 1}/${parts.length}`
+        : (baseLabel || "passage"),
+    }));
+  }
+
+  /** Selection in Manuscript / Full Story prose, or cursor in draft segment. */
+  function getReadAloudSelection() {
+    const ta = $("f_segment");
+    if (ta && document.activeElement === ta && state.chapterId && state.selectedBeatId) {
+      const start = ta.selectionStart ?? 0;
+      const fromHere = ta.value.slice(start).trim();
+      if (!fromHere) return null;
+      const beat = selectedBeat();
+      return {
+        kind: "draft",
+        chapterId: state.chapterId,
+        beatId: state.selectedBeatId,
+        text: fromHere,
+        continueAfter: false,
+        label: beat && beat.label
+          ? `segment from selection: ${beat.label}`
+          : "segment from selection",
+      };
+    }
+
+    const sel = window.getSelection();
+    if (!sel || !sel.rangeCount || sel.isCollapsed) return null;
+    const range = sel.getRangeAt(0);
+    const node = range.startContainer;
+    const el = node.nodeType === 1 ? node : node.parentElement;
+    const prose = el && el.closest ? el.closest(".ms-prose, .full-story-prose") : null;
+    if (!prose) return null;
+
+    const section = prose.closest(".full-story-chapter, .ms-chapter");
+    let chapterId = section && section.dataset ? section.dataset.chapter : null;
+    if (!chapterId && section) {
+      const readBtn = section.querySelector("[data-read]");
+      chapterId = readBtn && readBtn.dataset.read;
+    }
+    if (!chapterId) return null;
+
+    const fromSel = range.cloneRange();
+    try {
+      fromSel.setEndAfter(prose.lastChild || prose);
+    } catch {
+      fromSel.setEnd(prose, prose.childNodes.length);
+    }
+    // Prefer: selection start → end of this chapter's visible prose
+    const textFromHere = fromSel.toString().replace(/\u00a0/g, " ").trim();
+    if (!textFromHere) return null;
+
+    const continueAfter = !!prose.closest("#fullStoryBody");
+    const labelBtn = section && section.querySelector("[data-label]");
+    const chLabel = (labelBtn && labelBtn.dataset.label) || "chapter";
+    return {
+      kind: "official",
+      chapterId,
+      beatId: null,
+      text: textFromHere,
+      continueAfter,
+      label: `from selection (${chLabel})`,
+    };
+  }
+
+  async function speakChapter({
+    source,
+    chapterId,
+    beatId,
+    label,
+    fromHere,
+    textOverride,
+    continueAfter,
+  }) {
+    if (!state.storyId || !state.token || !chapterId) return;
+    stopTts({ clearStatus: false });
+    const req = {
+      source,
+      chapterId,
+      beatId,
+      label,
+      fromHere: !!fromHere,
+      textOverride: textOverride || null,
+      continueAfter: !!continueAfter,
+    };
+    state.tts.lastRequest = req;
+
+    setTtsBar({ text: "Preparing read-aloud…", showStop: true, showRetry: false });
+    let queue = [];
+
+    try {
+      if (textOverride) {
+        queue = expandTextToQueueItems({
+          text: textOverride,
+          source: source || "official",
+          chapterId,
+          beatId,
+          baseLabel: label || "passage",
+        });
+        if (continueAfter && source === "official") {
+          const data = await api(`/api/stories/${state.storyId}/manuscript`);
+          const chapters = data.chapters || [];
+          const start = chapters.find((c) => c.id === chapterId);
+          const startOrder = start ? Number(start.sort_order) || 0 : 0;
+          for (const c of chapters) {
+            if (c.gap || !c.prose) continue;
+            if ((Number(c.sort_order) || 0) <= startOrder) continue;
+            const base = `chapter ${c.sort_order}${c.title ? `: ${c.title}` : ""}`;
+            queue.push(...expandTextToQueueItems({
+              text: c.prose,
+              source: "official",
+              chapterId: c.id,
+              baseLabel: base,
+            }));
+          }
+        }
+      } else if (source === "official") {
+        const data = await api(`/api/stories/${state.storyId}/manuscript`);
+        const chapters = data.chapters || [];
+        const start = chapters.find((c) => c.id === chapterId);
+        if (!start || start.gap || !start.prose) {
+          setTtsBar({
+            text: "No saved prose to read.",
+            warn: true,
+            showStop: false,
+            showRetry: false,
+          });
+          return;
+        }
+        const startOrder = Number(start.sort_order) || 0;
+        const list = fromHere
+          ? chapters.filter((c) => !c.gap && c.prose && (Number(c.sort_order) || 0) >= startOrder)
+          : [start];
+        for (const c of list) {
+          const base = `chapter ${c.sort_order}${c.title ? `: ${c.title}` : ""}`;
+          queue.push(...expandTextToQueueItems({
+            text: c.prose,
+            source: "official",
+            chapterId: c.id,
+            baseLabel: fromHere && c.id === chapterId
+              ? (label || base)
+              : base,
+          }));
+        }
+      } else {
+        // Draft / segment: load text from the editor when possible, else server beat.
+        let draftText = "";
+        if (beatId && $("f_segment") && state.selectedBeatId === beatId) {
+          draftText = ($("f_segment").value || "").trim();
+        }
+        if (!draftText) {
+          // Fall back to server-side beat load via empty text → API without text field.
+          queue = [{
+            source: "draft",
+            chapterId,
+            beatId: beatId || null,
+            label: label || "passage",
+          }];
+        } else {
+          queue = expandTextToQueueItems({
+            text: draftText,
+            source: "draft",
+            chapterId,
+            beatId,
+            baseLabel: label || "passage",
+          });
+        }
+      }
+    } catch (e) {
+      setTtsBar({
+        text: e.message || "Could not load manuscript for read-aloud.",
+        warn: true,
+        showStop: false,
+        showRetry: true,
+      });
+      return;
+    }
+
+    if (!queue.length) {
+      setTtsBar({
+        text: "Nothing to read aloud.",
+        warn: true,
+        showStop: false,
+        showRetry: false,
+      });
+      return;
+    }
+
+    state.tts.queue = queue;
+    state.tts.queueIndex = 0;
+    const playId = state.tts.playId;
+    await playTtsQueueItem(playId);
+  }
+
+  function rememberReadAloudSelection() {
+    const hit = getReadAloudSelection();
+    if (hit) state.tts.savedSelection = hit;
+  }
+
+  async function speakFromSelection() {
+    const hit = getReadAloudSelection() || state.tts.savedSelection;
+    if (!hit) {
+      setTtsBar({
+        text: "Select a place in the manuscript (or place the cursor in a segment), then try again.",
+        warn: true,
+        showStop: false,
+        showRetry: false,
+      });
+      return;
+    }
+    state.tts.savedSelection = null;
+    await speakChapter({
+      source: hit.kind === "draft" ? "draft" : "official",
+      chapterId: hit.chapterId,
+      beatId: hit.beatId,
+      label: hit.label,
+      fromHere: false,
+      textOverride: hit.text,
+      continueAfter: hit.continueAfter,
+    });
+  }
+
+  function toggleTtsPause() {
+    const audio = state.tts.audio;
+    if (!audio || !state.tts.playbackStarted) return;
+    if (audio.paused || state.tts.paused) {
+      if (state.tts.pausedAt) {
+        state.tts.pausedTotal = (state.tts.pausedTotal || 0) + (Date.now() - state.tts.pausedAt);
+        state.tts.pausedAt = null;
+      }
+      state.tts.paused = false;
+      audio.play().catch(() => {});
+    } else {
+      state.tts.paused = true;
+      state.tts.pausedAt = Date.now();
+      audio.pause();
+    }
+    refreshTtsStatusBar();
+  }
+
+  function ttsSkipBack(seconds = 15) {
+    const audio = state.tts.audio;
+    if (!audio || !state.tts.playbackStarted) return;
+    try {
+      const t = Math.max(0, (audio.currentTime || 0) - seconds);
+      audio.currentTime = t;
+    } catch {}
+  }
+
+  function ttsRestart() {
+    const last = state.tts.lastRequest;
+    if (last) speakChapter(last);
   }
 
   function setBusy(busy) {
@@ -648,17 +1330,22 @@
     $("btnStop").disabled = !busy;
     $("chatInput").disabled = busy;
     $("btnClearChat").disabled = busy;
-    if ($("btnWriteDraft")) $("btnWriteDraft").disabled = busy;
-    if ($("btnContinueDraft")) $("btnContinueDraft").disabled = busy;
+    if ($("btnWriteSegment")) $("btnWriteSegment").disabled = busy;
+    if ($("btnContinueSegment")) $("btnContinueSegment").disabled = busy;
+    if ($("btnWriteSegmentMobile")) $("btnWriteSegmentMobile").disabled = busy;
+    if ($("btnContinueSegmentMobile")) $("btnContinueSegmentMobile").disabled = busy;
+    if ($("btnSummarizeBeat")) $("btnSummarizeBeat").disabled = busy;
     $("aiStatusWrap").classList.toggle("busy", busy);
     syncApplyEnabled();
+    syncRewriteSelectionBtn();
   }
 
   function chapterChatJob() {
-    return state.stage === "plan" ? "chapter_plan_chat" : "chapter_revise_chat";
+    // Write segment revise uses chat for feedback only; draft/continue are button jobs.
+    return state.stage === "plan" ? "beat_plan_chat" : "write_segment_revise";
   }
   function chapterExtractJob() {
-    return state.stage === "plan" ? "chapter_plan_extract" : null;
+    return state.stage === "plan" ? "beat_plan_extract" : null;
   }
 
   async function loadStories() {
@@ -678,6 +1365,7 @@
         <div class="actions">
           ${s.active
             ? `<button type="button" class="btn primary" data-act="unlock">${s.passwordless ? "Open" : "Unlock"}</button>
+               <button type="button" class="btn" data-act="copy">Copy…</button>
                <button type="button" class="btn warn" data-act="delete">Delete…</button>`
             : `<button type="button" class="btn" data-act="reactivate">Reactivate</button>`}
         </div>
@@ -686,7 +1374,9 @@
       const u = card.querySelector('[data-act="unlock"]');
       const d = card.querySelector('[data-act="delete"]');
       const r = card.querySelector('[data-act="reactivate"]');
+      const c = card.querySelector('[data-act="copy"]');
       if (u) u.onclick = () => openUnlock(card.dataset.id, card.dataset.passwordless === "1");
+      if (c) c.onclick = () => openCopyModal(card.dataset.id, card.dataset.passwordless === "1");
       if (d) d.onclick = async () => {
         if (!confirm("Move this story to inactive? Nothing is erased.")) return;
         await api(`/api/stories/${card.dataset.id}`, { method: "DELETE" });
@@ -697,6 +1387,92 @@
         await loadStories();
       };
     });
+  }
+
+  function syncCopyPasswordMode() {
+    const noPw = !!($("copyNoPassword") && $("copyNoPassword").checked);
+    if ($("copyPwFields")) $("copyPwFields").classList.toggle("hidden", noPw);
+    if ($("copyPw")) $("copyPw").disabled = noPw;
+    if ($("copyPw2")) $("copyPw2").disabled = noPw;
+  }
+
+  function openCopyModal(storyId, passwordless) {
+    state.copySourceId = storyId;
+    state.copySourcePasswordless = !!passwordless;
+    if ($("copySourcePw")) $("copySourcePw").value = "";
+    if ($("copyPw")) $("copyPw").value = "";
+    if ($("copyPw2")) $("copyPw2").value = "";
+    if ($("copyNoPassword")) $("copyNoPassword").checked = !!passwordless;
+    if ($("copyNotes")) $("copyNotes").checked = true;
+    if ($("copyDrafts")) $("copyDrafts").checked = false;
+    if ($("copyOfficial")) $("copyOfficial").checked = false;
+    if ($("copyVersions")) $("copyVersions").checked = false;
+    if ($("copyErr")) {
+      $("copyErr").classList.add("hidden");
+      $("copyErr").textContent = "";
+    }
+    const haveSession = !!(state.token && state.storyId === storyId);
+    if ($("copySourcePwWrap")) {
+      $("copySourcePwWrap").classList.toggle("hidden", !!passwordless || haveSession);
+    }
+    syncCopyPasswordMode();
+    openModal("copyModal");
+  }
+
+  function closeCopyModal() {
+    closeModal("copyModal");
+    state.copySourceId = null;
+  }
+
+  async function runCopyFoundation() {
+    const sourceId = state.copySourceId;
+    if (!sourceId) return;
+    const noPw = !!($("copyNoPassword") && $("copyNoPassword").checked);
+    const haveSession = !!(state.token && state.storyId === sourceId);
+    const sourcePw = (state.copySourcePasswordless || haveSession)
+      ? ""
+      : (($("copySourcePw") && $("copySourcePw").value) || "");
+    if (!state.copySourcePasswordless && !haveSession && !sourcePw) {
+      if ($("copyErr")) {
+        $("copyErr").textContent = "Enter the password for the story you’re copying.";
+        $("copyErr").classList.remove("hidden");
+      }
+      return;
+    }
+    const pw = noPw ? "" : (($("copyPw") && $("copyPw").value) || "");
+    const pw2 = noPw ? "" : (($("copyPw2") && $("copyPw2").value) || "");
+    if ($("copyErr")) {
+      $("copyErr").classList.add("hidden");
+      $("copyErr").textContent = "";
+    }
+    try {
+      // Prefer active session token when this story is already unlocked.
+      const headers = {};
+      if (state.token && state.storyId === sourceId) {
+        headers["X-Session-Token"] = state.token;
+      }
+      const data = await api(`/api/stories/${sourceId}/copy`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          password: noPw ? undefined : pw,
+          password_confirm: noPw ? undefined : pw2,
+          passwordless: noPw,
+          source_password: state.copySourcePasswordless ? undefined : sourcePw,
+          include_continuity_notes: !!( $("copyNotes") && $("copyNotes").checked ),
+          include_drafts: !!( $("copyDrafts") && $("copyDrafts").checked ),
+          include_official: !!( $("copyOfficial") && $("copyOfficial").checked ),
+          include_versions: !!( $("copyVersions") && $("copyVersions").checked ),
+        }),
+      });
+      closeCopyModal();
+      await enterStory(data.id, data.session_token);
+    } catch (e) {
+      if ($("copyErr")) {
+        $("copyErr").textContent = e.message || "Copy failed";
+        $("copyErr").classList.remove("hidden");
+      }
+    }
   }
 
   async function openUnlock(id, passwordless = false) {
@@ -751,30 +1527,78 @@
     }
   }
 
-  async function enterStory(storyId, token) {
+  async function enterStory(storyId, token, opts = {}) {
     state.storyId = storyId;
     state.token = token;
+    persistSession();
     setLockUi(true);
     show("viewStory");
-    await switchTab("intake");
+    try {
+      const s = await api("/api/settings");
+      state.draftSelfReview = !!s.draft_self_review;
+    } catch { /* keep prior */ }
+    const tab = opts.tab || "intake";
+    if (tab === "chapter" && opts.chapterId) {
+      state.chapterId = opts.chapterId;
+      state.chapterReturn = opts.chapterReturn || "outline";
+      state.stage = opts.stage || "plan";
+    }
+    await switchTab(tab === "chapter" && !opts.chapterId ? "outline" : tab);
     startPolling();
+    persistSession();
+  }
+
+  async function tryResumeSession() {
+    const saved = readPersistedSession();
+    if (!saved) return false;
+    state.storyId = saved.storyId;
+    state.token = saved.token;
+    try {
+      const s = await api(`/api/stories/${saved.storyId}/session`);
+      if (!s.unlocked) {
+        clearPersistedSession();
+        state.token = null;
+        return false;
+      }
+      try {
+        await api(`/api/stories/${saved.storyId}/stay-unlocked`, { method: "POST" });
+      } catch (_) { /* older servers / transient */ }
+      await enterStory(saved.storyId, saved.token, {
+        tab: saved.tab,
+        chapterId: saved.chapterId,
+        chapterReturn: saved.chapterReturn,
+        stage: saved.stage,
+      });
+      return true;
+    } catch (e) {
+      if (e.status === 401) {
+        clearPersistedSession();
+        state.token = null;
+      }
+      // Network blip on boot: keep persisted token for a later retry, show list for now
+      state.token = null;
+      return false;
+    }
   }
 
   async function loadCanon() {
     const c = await api(`/api/stories/${state.storyId}/canon`);
     const map = {
-      working_title: "f_working_title", logline: "f_logline", genre: "f_genre",
-      tone: "f_tone", pov: "f_pov", tense: "f_tense", rating: "f_rating",
-      setting: "f_setting", must_haves: "f_must_haves", hard_nos: "f_hard_nos",
-      themes: "f_themes", ending_intention: "f_ending_intention", comps: "f_comps",
-      style_notes: "f_style_notes",
+      working_title: "f_working_title",
+      logline: "f_logline",
+      tone: "f_tone",
+      rating: "f_rating",
     };
     Object.entries(map).forEach(([k, id]) => {
       const el = $(id);
       if (el) el.value = c[k] || "";
     });
     if (c.working_title) $("brand").textContent = c.working_title;
-    $("canonSavedAt").textContent = c.canon_saved_at ? `Canon saved ${c.canon_saved_at}` : "Canon not saved yet";
+    if ($("canonSavedAt")) {
+      $("canonSavedAt").textContent = c.canon_saved_at
+        ? `Canon saved ${c.canon_saved_at}`
+        : "Autosave on edit · Save canon locks these four for AI packs.";
+    }
     setSave("Saved");
     autogrowAll(document.getElementById("tabIntake"));
   }
@@ -788,13 +1612,10 @@
   async function saveCanonFields() {
     try {
       const patch = {
-        working_title: $("f_working_title").value, logline: $("f_logline").value,
-        genre: $("f_genre").value, tone: $("f_tone").value, pov: $("f_pov").value,
-        tense: $("f_tense").value || null, rating: $("f_rating").value || null,
-        setting: $("f_setting").value, must_haves: $("f_must_haves").value,
-        hard_nos: $("f_hard_nos").value,
-        themes: $("f_themes").value, ending_intention: $("f_ending_intention").value,
-        comps: $("f_comps").value, style_notes: $("f_style_notes").value,
+        working_title: $("f_working_title").value,
+        logline: $("f_logline").value,
+        tone: $("f_tone").value,
+        rating: $("f_rating").value || null,
       };
       const c = await api(`/api/stories/${state.storyId}/canon`, {
         method: "PUT", body: JSON.stringify(patch),
@@ -825,104 +1646,57 @@
     });
     const ch = chars.find((c) => c.id === state.selectedChar);
     const sheet = $("charSheet");
-    const povVal = ch.pov_eligible === true ? "Yes" : (ch.pov_eligible === false ? "No" : "");
     sheet.innerHTML = `
       <div class="field">
-        ${helpLabel("c_name", "Name", "Name", "Character identity — how they appear in the cast and in packs.")}
+        ${helpLabel("c_name", "Name", "Name", "Character identity.")}
         <input id="c_name" class="field-input" value="${esc(ch.name || "")}" />
       </div>
       <div class="field">
-        ${helpLabel("c_role", "Role", "Role", "Protagonist, antagonist, ally, mentor… how they function in the story.")}
+        ${helpLabel("c_nicknames", "Nicknames", "Nicknames", "Alternate names prose may use.")}
+        <input id="c_nicknames" class="field-input" value="${esc(ch.nicknames || "")}" />
+      </div>
+      <div class="field">
+        ${helpLabel("c_role", "Role", "Role", "Protagonist, antagonist, ally, mentor…")}
         <input id="c_role" class="field-input" value="${esc(ch.role || "")}" />
       </div>
-      <div class="field">
-        ${helpLabel("c_goal", "Goal — what they want", "Goal", "What they want in the story (external). Drives conflict in drafts.")}
-        <input id="c_goal" class="field-input" value="${esc(ch.goal || "")}" />
-      </div>
       ${richFieldHtml({
-        id: "c_pressure",
-        label: "Pressure — fear, flaw, or what they might do wrong",
-        helpTitle: "Pressure",
-        helpBody: "What hurts or scares them, or what they might do wrong. Keeps them human — one short box, not a therapy file.",
-        expandTitle: "Pressure",
-        value: ch.pressure,
-        rows: 2,
+        id: "c_personality",
+        label: "Personality",
+        helpTitle: "Personality",
+        helpBody: "Baseline how they act and sound. “As of chapter N” evolution lives in Continuity after Save chapter.",
+        expandTitle: "Personality",
+        value: ch.personality,
+        rows: 4,
       })}
-      <div class="field">
-        ${helpLabel("c_voice", "Voice — one line", "Voice", "How they talk — one line. Huge for dialogue consistency.")}
-        <input id="c_voice" class="field-input" value="${esc(ch.voice || "")}" />
-      </div>
-      <div class="field">
-        ${helpLabel("c_pov", "POV character?", "POV character?", "Can we narrate from their eyes? Mark yes only for characters you’ll write from.")}
-        <input id="c_pov" class="field-input" value="${esc(povVal)}" placeholder="Yes / No" />
-      </div>
       ${richFieldHtml({
-        id: "c_whos_who",
-        label: "Who’s-who line",
-        helpTitle: "Who’s-who line",
-        helpBody: "One sentence the AI sees in prompt packs so it remembers who this person is without a full sheet.",
-        expandTitle: "Who’s-who line",
-        value: ch.whos_who,
+        id: "c_relationships",
+        label: "Relationships",
+        helpTitle: "Relationships",
+        helpBody: "How this person relates to other cast members — allies, rivalry, secrets, history.",
+        expandTitle: "Relationships",
+        value: ch.relationships,
         rows: 3,
       })}
-      <button type="button" class="btn" id="btnToggleCastOpt">${state.castOptOpen ? "Hide optional" : "Show optional"}</button>
-      <div class="optional ${state.castOptOpen ? "open" : ""}" id="opt-cast">
-        <div class="optional-label">Optional</div>
-        ${richFieldHtml({
-          id: "c_appearance",
-          label: "Appearance (2–3 details)",
-          expandTitle: "Appearance",
-          value: ch.appearance,
-          rows: 2,
-        })}
-        ${richFieldHtml({
-          id: "c_secret",
-          label: "Secret",
-          expandTitle: "Secret",
-          value: ch.secret,
-          rows: 2,
-        })}
-        <div class="field"><label for="c_arc">Arc (starts → ends)</label><input id="c_arc" class="field-input" value="${esc(ch.arc || "")}" /></div>
-        ${richFieldHtml({
-          id: "c_relationships",
-          label: "Relationships",
-          expandTitle: "Relationships",
-          value: ch.relationships,
-          rows: 2,
-        })}
-      </div>
       <div class="row" style="margin-top:0.5rem">
         <button type="button" class="btn warn" id="btnRemoveChar">Remove</button>
       </div>
-      <p class="note"><strong>Add</strong> creates a new person immediately. Fields autosave — no Save. <strong>Remove</strong> deletes them from the cast after confirm.</p>`;
-    const parsePov = (raw) => {
-      const t = String(raw || "").trim().toLowerCase();
-      if (!t) return null;
-      if (/^(y|yes|true|1)\b/.test(t)) return true;
-      if (/^(n|no|false|0)\b/.test(t)) return false;
-      return null;
-    };
+      <p class="note"><strong>Add</strong> creates a person immediately. Fields autosave. Hand-fill or chat → Apply are equal. <strong>Remove</strong> deletes after confirm. Character evolution after chapters is on Continuity, not here.</p>`;
     const save = async () => {
       try {
         await api(`/api/stories/${state.storyId}/characters/${ch.id}`, {
           method: "PUT",
           body: JSON.stringify({
-            name: $("c_name").value, role: $("c_role").value, goal: $("c_goal").value,
-            pressure: $("c_pressure").value, voice: $("c_voice").value,
-            pov_eligible: parsePov($("c_pov").value),
-            whos_who: $("c_whos_who").value,
-            appearance: $("c_appearance").value, secret: $("c_secret").value,
-            arc: $("c_arc").value, relationships: $("c_relationships").value,
+            name: $("c_name").value,
+            nicknames: $("c_nicknames").value,
+            role: $("c_role").value,
+            personality: $("c_personality").value,
+            relationships: $("c_relationships").value,
           }),
         });
         setSave("Saved");
       } catch { setSave("Couldn't save"); }
     };
-    const fieldIds = [
-      "c_name", "c_role", "c_goal", "c_pressure", "c_voice", "c_pov", "c_whos_who",
-      "c_appearance", "c_secret", "c_arc", "c_relationships",
-    ];
-    fieldIds.forEach((id) => {
+    ["c_name", "c_nicknames", "c_role", "c_personality", "c_relationships"].forEach((id) => {
       const el = $(id);
       if (!el) return;
       el.addEventListener("input", () => {
@@ -933,11 +1707,6 @@
       });
       el.addEventListener("blur", save);
     });
-    $("btnToggleCastOpt").onclick = () => {
-      state.castOptOpen = !state.castOptOpen;
-      $("opt-cast").classList.toggle("open", state.castOptOpen);
-      $("btnToggleCastOpt").textContent = state.castOptOpen ? "Hide optional" : "Show optional";
-    };
     $("btnRemoveChar").onclick = async () => {
       if (!confirm("Remove this character?")) return;
       await api(`/api/stories/${state.storyId}/characters/${ch.id}`, { method: "DELETE" });
@@ -989,57 +1758,57 @@
       if (start) start.onclick = () => insertChapterAfter(null);
       return;
     }
-    el.innerHTML = chapters.map((ch, idx) => `
-      <div class="list-row" data-id="${ch.id}">
+    el.innerHTML = chapters.map((ch, idx) => {
+      const statusBadge = ch.has_official
+        ? `<span class="badge unlocked">Saved</span>`
+        : `<span class="badge gap">Working</span>`;
+      const hasWriting = !!(ch.has_writing || ch.has_official);
+      const delBtn = hasWriting
+        ? `<button type="button" class="btn warn" data-act="del" disabled title="Protected — this chapter has writing begun">Locked</button>`
+        : `<button type="button" class="btn warn" data-act="del">Delete…</button>`;
+      return `
+      <div class="list-row" data-id="${ch.id}" data-has-writing="${hasWriting ? "1" : "0"}">
+        <div class="ch-collapsed-head">
+          <button type="button" class="ch-title-btn" data-act="toggle">
+            <span class="ch-chevron" aria-hidden="true">▸</span>
+            <span>#${ch.sort_order} · ${esc(ch.title || "Untitled")}</span>
+            ${statusBadge}
+          </button>
+          <div class="ch-collapsed-actions">
+            <button type="button" class="btn" data-act="up" title="Move up" ${idx === 0 ? "disabled" : ""}>↑</button>
+            <button type="button" class="btn" data-act="down" title="Move down" ${idx === chapters.length - 1 ? "disabled" : ""}>↓</button>
+            <button type="button" class="btn primary" data-act="open">Open</button>
+          </div>
+        </div>
         <div class="body">
-          <div class="grid2">
-            <div class="field" style="margin:0">
-              <label>#${ch.sort_order} Title${ch.has_official ? "" : " · draft gap"}</label>
-              <input class="field-input" data-f="title" value="${esc(ch.title || "")}" />
-            </div>
-            <div class="field" style="margin:0">
-              <label>POV</label>
-              <input class="field-input" data-f="pov_name" value="${esc(ch.pov_name || "")}" />
-            </div>
+          <div class="field" style="margin:0">
+            <label>#${ch.sort_order} Title</label>
+            <input class="field-input" data-f="title" value="${esc(ch.title || "")}" />
           </div>
           <div class="field">
-            ${helpLabel(null, "Purpose", "Purpose", "What this chapter is for (e.g. “force her to trust Kael”) — not a scene-by-scene summary yet. Multi-line is fine.")}
-            <textarea class="field-input" rows="3" data-f="purpose" data-autogrow spellcheck="true" style="min-height:4rem;resize:vertical">${esc(ch.purpose || "")}</textarea>
+            ${helpLabel(null, "Purpose", "Purpose", "What this chapter is for — not scene-by-scene yet.")}
+            <textarea class="field-input" rows="2" data-f="purpose" data-autogrow spellcheck="true" style="min-height:3.2rem;resize:vertical">${esc(ch.purpose || "")}</textarea>
           </div>
           <div class="field" style="margin:0">
-            ${helpLabel(null, "Turn — what changed by the end", "Turn", "What has changed by the end of the chapter. Gives the draft a destination. Multi-line is fine.")}
-            <textarea class="field-input" rows="3" data-f="turn" data-autogrow spellcheck="true" style="min-height:4rem;resize:vertical">${esc(ch.turn || "")}</textarea>
+            ${helpLabel(null, "Chapter summary (plan)", "Chapter summary", "Planned up front. Primary fuel when AI proposes beats. Refresh from prose later if the draft diverges.")}
+            <textarea class="field-input" rows="3" data-f="summary" data-autogrow spellcheck="true" style="min-height:4rem;resize:vertical">${esc(ch.summary || "")}</textarea>
           </div>
-          <div class="optional ${state.outlineOptOpen ? "open" : ""}" data-opt-outline>
-            <div class="optional-label">Optional on each chapter</div>
-            <div class="field">
-              ${helpLabel(null, "Hook into next", "Hook into next", "Optional cliffhanger or lead-in to the following chapter. Multi-line is fine.")}
-              <textarea class="field-input" rows="2" data-f="hook" data-autogrow spellcheck="true" style="min-height:3.2rem;resize:vertical" placeholder="How this chapter pulls into the next…">${esc(ch.hook || "")}</textarea>
-            </div>
-            <div class="field">
-              ${helpLabel(null, "Subplot tags", "Subplot tags", "Optional labels when you’re juggling A/B plots. One tag per line or a short list.")}
-              <textarea class="field-input" rows="2" data-f="subplot_tags" data-autogrow spellcheck="true" style="min-height:3.2rem;resize:vertical" placeholder="e.g. brother plot">${esc(ch.subplot_tags || "")}</textarea>
-            </div>
+          <div style="display:flex;gap:0.35rem;flex-wrap:wrap;margin-top:0.35rem;align-items:center">
+            <button type="button" class="btn" data-act="refresh-summary" title="AI: rewrite this chapter’s Summary field from assembled segment prose (does not change Purpose)">Refresh summary from prose…</button>
+            ${statusBadge}
           </div>
         </div>
         <div class="list-actions">
           <button type="button" class="btn" data-act="up" title="Move up" ${idx === 0 ? "disabled" : ""}>↑</button>
           <button type="button" class="btn" data-act="down" title="Move down" ${idx === chapters.length - 1 ? "disabled" : ""}>↓</button>
           <button type="button" class="btn primary" data-act="open">Open</button>
-          <button type="button" class="btn warn" data-act="del">Delete…</button>
+          ${delBtn}
         </div>
       </div>
       <div class="insert-slot">
         <button type="button" class="btn" data-act="insert" data-after="${ch.sort_order}">+ Insert chapter here</button>
-      </div>
-    `).join("");
-
-    const outlineOptBtn = $("btnToggleOutlineOpt");
-    if (outlineOptBtn) {
-      outlineOptBtn.textContent = state.outlineOptOpen
-        ? "Hide optional fields on cards"
-        : "Show optional fields on cards";
-    }
+      </div>`;
+    }).join("");
 
     el.querySelectorAll(".list-row[data-id]").forEach((card) => {
       const id = card.dataset.id;
@@ -1062,21 +1831,62 @@
         });
         input.addEventListener("blur", save);
       });
-      const up = card.querySelector('[data-act="up"]');
-      const down = card.querySelector('[data-act="down"]');
-      if (up) up.onclick = () => reorderChapter(id, -1);
-      if (down) down.onclick = () => reorderChapter(id, 1);
-      card.querySelector('[data-act="open"]').onclick = () => openChapter(id, "outline");
-      card.querySelector('[data-act="del"]').onclick = async () => {
-        if (!confirm("Delete this chapter (outline + manuscript + summary)?")) return;
-        await api(`/api/stories/${state.storyId}/chapters/${id}`, { method: "DELETE" });
-        await loadOutline();
-      };
+      card.querySelectorAll('[data-act="up"]').forEach((up) => {
+        up.onclick = () => reorderChapter(id, -1);
+      });
+      card.querySelectorAll('[data-act="down"]').forEach((down) => {
+        down.onclick = () => reorderChapter(id, 1);
+      });
+      card.querySelectorAll('[data-act="open"]').forEach((btn) => {
+        btn.onclick = () => openChapter(id, "outline");
+      });
+      const refresh = card.querySelector('[data-act="refresh-summary"]');
+      if (refresh) {
+        refresh.onclick = () => refreshChapterSummary(id, card);
+      }
+      const del = card.querySelector('[data-act="del"]');
+      if (del && !del.disabled) {
+        del.onclick = async () => {
+          if (card.dataset.hasWriting === "1") {
+            alert("This chapter has writing begun — it can’t be deleted. Clear or move the prose first if you truly need to remove it.");
+            return;
+          }
+          if (!confirm("Delete this empty chapter (outline + beats only)?")) return;
+          try {
+            await api(`/api/stories/${state.storyId}/chapters/${id}`, { method: "DELETE" });
+            await loadOutline();
+          } catch (e) {
+            alert(e.message || "Could not delete chapter");
+          }
+        };
+      }
+      const toggle = card.querySelector('[data-act="toggle"]');
+      if (toggle) {
+        toggle.onclick = () => card.classList.toggle("open");
+      }
     });
     el.querySelectorAll('[data-act="insert"]').forEach((btn) => {
       btn.onclick = () => insertChapterAfter(Number(btn.dataset.after));
     });
     autogrowAll(el);
+  }
+
+  async function refreshChapterSummary(chapterId) {
+    setAiStatus("Refreshing chapter summary from prose…");
+    try {
+      await runJob(
+        "refresh_chapter_summary",
+        "Refresh this chapter’s outline summary from assembled segment prose. Return JSON with summary only — do not change purpose or title.",
+        { silentUser: true, chapterIdOverride: chapterId },
+      );
+      // Re-open this chapter card so the updated Summary field is visible.
+      await loadOutline();
+      const card = document.querySelector(`.list-row[data-id="${chapterId}"]`);
+      if (card) card.classList.add("open");
+      setAiStatus("Chapter summary updated from prose (Purpose unchanged)");
+    } catch (e) {
+      setAiStatus(e.message || "Refresh summary failed");
+    }
   }
 
   async function loadManuscript() {
@@ -1091,32 +1901,176 @@
       <details class="ms-chapter">
         <summary>
           <strong>Ch ${ch.sort_order}</strong> ${esc(ch.title || "Untitled")}
-          <span class="muted"> — ${ch.gap ? "Not drafted" : esc(ch.preview || "")}</span>
+          <span class="muted"> — ${ch.gap ? "Working" : esc(ch.preview || "")}</span>
         </summary>
         <div class="ms-body">
           ${ch.gap
-            ? `<p class="ms-gap">Not drafted yet.</p>
-               <button type="button" class="btn primary" data-open="${ch.id}">Open chapter</button>`
-            : `<div class="ms-prose md prose">${mdToHtml(ch.prose || "")}</div>
-               <div class="row" style="margin-top:0.75rem;gap:0.4rem;flex-wrap:wrap">
+            ? `<div class="ms-actions">
+                 <button type="button" class="btn primary" data-open="${ch.id}">Open chapter</button>
+               </div>
+               <p class="ms-gap">Working — not saved yet (or no segments).</p>`
+            : `<div class="ms-actions">
                  <button type="button" class="btn primary" data-edit="${ch.id}">Edit</button>
-                 <button type="button" class="btn" data-read="${ch.id}" data-label="chapter ${ch.sort_order}">Read aloud</button>
-               </div>`}
+                 <button type="button" class="btn ms-action-secondary" data-read="${ch.id}" data-label="chapter ${ch.sort_order}">Read aloud</button>
+                 <div class="ms-more-wrap">
+                   <button type="button" class="btn ms-more-btn" aria-label="Chapter actions" aria-haspopup="true" aria-expanded="false">···</button>
+                   <div class="ms-more-menu" role="menu">
+                     <button type="button" role="menuitem" data-read="${ch.id}" data-label="chapter ${ch.sort_order}">Read aloud</button>
+                   </div>
+                 </div>
+               </div>
+               <div class="ms-prose md prose">${mdToHtml(ch.prose || "")}</div>`}
         </div>
       </details>`).join("");
-    el.querySelectorAll("[data-open]").forEach((b) => {
-      b.onclick = () => openChapter(b.dataset.open, "manuscript");
+    wireManuscriptChapterActions(el, "manuscript");
+  }
+
+  function wireManuscriptChapterActions(root, returnTab) {
+    root.querySelectorAll("[data-open]").forEach((b) => {
+      b.onclick = () => openChapter(b.dataset.open, returnTab);
     });
-    el.querySelectorAll("[data-edit]").forEach((b) => {
-      b.onclick = () => openChapter(b.dataset.edit, "manuscript", "write");
+    root.querySelectorAll("[data-edit]").forEach((b) => {
+      b.onclick = () => openChapter(b.dataset.edit, returnTab, "write");
     });
-    el.querySelectorAll("[data-read]").forEach((b) => {
-      b.onclick = () => speakChapter({
-        source: "official",
-        chapterId: b.dataset.read,
-        label: b.dataset.label || "chapter",
+    root.querySelectorAll("[data-read]").forEach((b) => {
+      b.onclick = () => {
+        b.closest(".ms-more-menu")?.classList.remove("open");
+        const fromHere = returnTab === "fullstory";
+        const chapterId = b.dataset.read;
+        const hit = getReadAloudSelection() || state.tts.savedSelection;
+        if (hit && hit.kind === "official" && hit.chapterId === chapterId) {
+          state.tts.savedSelection = null;
+          speakChapter({
+            source: "official",
+            chapterId,
+            label: fromHere
+              ? `from selection (${b.dataset.label || "chapter"}) onward`
+              : `from selection (${b.dataset.label || "chapter"})`,
+            fromHere: false,
+            textOverride: hit.text,
+            continueAfter: fromHere,
+          });
+          return;
+        }
+        speakChapter({
+          source: "official",
+          chapterId,
+          label: fromHere
+            ? `from ${b.dataset.label || "chapter"} onward`
+            : (b.dataset.label || "chapter"),
+          fromHere,
+        });
+      };
+    });
+    root.querySelectorAll(".ms-more-btn").forEach((btn) => {
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        const menu = btn.nextElementSibling;
+        const open = menu?.classList.toggle("open");
+        btn.setAttribute("aria-expanded", open ? "true" : "false");
+        root.querySelectorAll(".ms-more-menu.open").forEach((m) => {
+          if (m !== menu) m.classList.remove("open");
+        });
+      };
+    });
+  }
+
+  async function loadFullStory() {
+    const data = await api(`/api/stories/${state.storyId}/manuscript`);
+    const el = $("fullStoryBody");
+    const chapters = data.chapters || [];
+    const title = ($("brand") && $("brand").textContent) || "Story";
+    if (!chapters.length) {
+      el.innerHTML = `<p class="muted">No chapters yet. Add from Outline or import.</p>`;
+      return;
+    }
+    const drafted = chapters.filter((ch) => !ch.gap && ch.prose).length;
+    const parts = [
+      `<h2 class="full-story-title">${esc(title)}</h2>`,
+      `<p class="note" style="margin:0 0 1.25rem">${drafted} of ${chapters.length} chapter${chapters.length === 1 ? "" : "s"} saved</p>`,
+    ];
+    chapters.forEach((ch) => {
+      const heading = `Chapter ${ch.sort_order}${ch.title ? `: ${ch.title}` : ""}`;
+      if (ch.gap || !ch.prose) {
+        parts.push(`
+          <section class="full-story-chapter" data-chapter="${esc(ch.id)}">
+            <h3>${esc(heading)}</h3>
+            <div class="full-story-actions ms-actions">
+              <button type="button" class="btn primary" data-open="${ch.id}">Open chapter</button>
+            </div>
+            <p class="full-story-gap">Working — not saved yet.</p>
+          </section>`);
+      } else {
+        parts.push(`
+          <section class="full-story-chapter" data-chapter="${esc(ch.id)}">
+            <h3>${esc(heading)}</h3>
+            <div class="full-story-actions ms-actions">
+              <button type="button" class="btn primary" data-edit="${ch.id}">Edit</button>
+              <button type="button" class="btn ms-action-secondary" data-read="${ch.id}" data-label="chapter ${ch.sort_order}" title="This chapter and all later saved chapters">Read aloud from here</button>
+              <div class="ms-more-wrap">
+                <button type="button" class="btn ms-more-btn" aria-label="Chapter actions" aria-haspopup="true" aria-expanded="false">···</button>
+                <div class="ms-more-menu" role="menu">
+                  <button type="button" role="menuitem" data-read="${ch.id}" data-label="chapter ${ch.sort_order}">Read aloud from here</button>
+                </div>
+              </div>
+            </div>
+            <div class="full-story-prose md prose">${mdToHtml(ch.prose || "")}</div>
+          </section>`);
+      }
+    });
+    el.innerHTML = parts.join("");
+    wireManuscriptChapterActions(el, "fullstory");
+  }
+
+  function openExportModal() {
+    const modal = $("exportModal");
+    if (!modal) return;
+    modal.classList.remove("hidden");
+    modal.classList.add("open");
+  }
+
+  function closeExportModal() {
+    const modal = $("exportModal");
+    if (!modal) return;
+    modal.classList.add("hidden");
+    modal.classList.remove("open");
+  }
+
+  async function exportManuscript(format) {
+    const fmt = format === "txt" || format === "pdf" || format === "md" ? format : "md";
+    const labels = { txt: "Text", pdf: "PDF", md: "Markdown" };
+    if (!confirm(
+      `Export downloads your official manuscript as ${labels[fmt]} (plaintext leaves this device). Continue?`,
+    )) return;
+    try {
+      const res = await fetch(`/api/stories/${state.storyId}/export.${fmt}`, {
+        headers: { "X-Session-Token": state.token },
       });
-    });
+      if (!res.ok) {
+        let detail = "";
+        try {
+          const body = await res.json();
+          detail = body.detail || "";
+        } catch {}
+        throw new Error(detail || `Export failed (${res.status})`);
+      }
+      const blob = await res.blob();
+      const cd = res.headers.get("Content-Disposition") || "";
+      const m = /filename="([^"]+)"/.exec(cd);
+      const name = (m && m[1]) || `story.${fmt}`;
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      closeExportModal();
+      setAiStatus(`Exported ${labels[fmt]}`);
+    } catch (e) {
+      alert(e.message || "Export failed");
+    }
   }
 
   async function openChapter(chapterId, from, stage) {
@@ -1126,162 +2080,553 @@
     await switchTab("chapter");
   }
 
-  function setOutlineBriefVal(id, text) {
-    const el = $(id);
-    if (!el) return;
-    const raw = String(text || "").trim();
-    el.textContent = raw || "—";
-    el.classList.toggle("is-empty", !raw);
+  function chapterReturnTab() {
+    const ret = state.chapterReturn;
+    return ret === "manuscript" || ret === "fullstory" ? ret : "outline";
   }
 
-  function fillOutlineBrief(ch) {
-    const summary = $("outlineBriefSummary");
-    if (!ch) {
-      if (summary) summary.textContent = "Outline row unavailable";
-      setOutlineBriefVal("ob_title", "");
-      setOutlineBriefVal("ob_purpose", "");
-      setOutlineBriefVal("ob_turn", "");
-      setOutlineBriefVal("ob_hook", "");
+  function chapterReturnLabel() {
+    const tab = chapterReturnTab();
+    if (tab === "manuscript") return "← Manuscript";
+    if (tab === "fullstory") return "← Full Story";
+    return "← Outline";
+  }
+
+  function leaveChapter() {
+    return switchTab(chapterReturnTab());
+  }
+
+  function renderChapterCrumb(ch) {
+    const crumb = $("crumb");
+    if (!crumb) return;
+    const meta = ch
+      ? `Ch ${ch.sort_order}${ch.title ? ` · ${esc(ch.title)}` : ""}`
+      : "Chapter";
+    crumb.innerHTML =
+      `<button type="button" class="crumb-back" id="btnCrumbBack">${chapterReturnLabel()}</button>` +
+      `<span class="crumb-sep" aria-hidden="true"> · </span>` +
+      `<span class="crumb-meta">${meta}</span>`;
+    crumb.classList.remove("hidden");
+    const btn = $("btnCrumbBack");
+    if (btn) btn.onclick = () => { leaveChapter(); };
+  }
+
+  function setMdFieldMode(_key, _mode) {
+    // Segment prose is always an edit surface (no Preview/Edit toggle in beat-first UI).
+    renderDraftBackdrop();
+    syncRewriteSelectionBtn();
+  }
+
+  function wireSegmentEditor() {
+    const input = $("f_segment");
+    if (!input || input.dataset.wired === "1") return;
+    input.dataset.wired = "1";
+    input.addEventListener("select", syncRewriteSelectionBtn);
+    input.addEventListener("keyup", syncRewriteSelectionBtn);
+    input.addEventListener("mouseup", syncRewriteSelectionBtn);
+    input.addEventListener("focus", syncRewriteSelectionBtn);
+    input.addEventListener("scroll", syncDraftBackdropScroll);
+    input.addEventListener("input", () => {
+      if (state.rewriteHighlight) clearRewriteHighlight();
+      else renderDraftBackdrop();
+      syncRewriteSelectionBtn();
+      scheduleSegmentSave();
+    });
+    input.addEventListener("blur", saveSegmentProse);
+    renderDraftBackdrop();
+  }
+
+  async function loadBeats() {
+    if (!state.chapterId) return [];
+    const data = await api(`/api/stories/${state.storyId}/chapters/${state.chapterId}/beats`);
+    state.beats = data.beats || data || [];
+    if (!Array.isArray(state.beats)) state.beats = [];
+    if (state.selectedBeatId && !state.beats.find((b) => b.id === state.selectedBeatId)) {
+      state.selectedBeatId = null;
+    }
+    if (!state.selectedBeatId && state.beats.length) {
+      state.selectedBeatId = state.beats[0].id;
+    }
+    return state.beats;
+  }
+
+  function selectedBeat() {
+    return (state.beats || []).find((b) => b.id === state.selectedBeatId) || null;
+  }
+
+  /** First beat with empty prose; if all have prose, the last beat. */
+  function pickDefaultWriteBeatId(beats) {
+    const list = beats || [];
+    if (!list.length) return null;
+    const empty = list.find((b) => !(b.prose || "").trim());
+    return (empty || list[list.length - 1]).id;
+  }
+
+  function renderBeatList() {
+    const el = $("beatList");
+    if (!el) return;
+    const beats = state.beats || [];
+    if (!beats.length) {
+      el.innerHTML = `<p class="note" style="margin:0">No beats yet — chat → Apply, or + Add beat.</p>`;
       return;
     }
-    const title = ch.title || "Untitled";
-    if (summary) {
-      summary.textContent = `Outline · Ch ${ch.sort_order} · ${title}`;
-    }
-    setOutlineBriefVal("ob_title", title);
-    setOutlineBriefVal("ob_purpose", ch.purpose);
-    setOutlineBriefVal("ob_turn", ch.turn);
-    setOutlineBriefVal("ob_hook", ch.hook);
-  }
+    el.innerHTML = beats.map((b, idx) => {
+      const st = beatWritingStatus(b);
+      const on = b.id === state.selectedBeatId ? " on" : "";
+      return `
+      <div class="beat-row${on}" data-beat-id="${b.id}">
+        <div class="beat-ord">${idx + 1}</div>
+        <div class="beat-body">
+          <div class="field" style="margin:0">
+            <div class="beat-label-row">
+              <label>Label</label>
+              <button type="button" class="badge ${st.cls} beat-status-badge" data-bact="goto-write" title="${esc(st.title)} — open Write segments">${esc(st.text)}</button>
+            </div>
+            <input class="field-input" data-bf="label" value="${esc(b.label || "")}" />
+          </div>
+          <div class="field" style="margin:0.35rem 0 0"><label>Brief</label>
+            <textarea class="field-input" rows="2" data-bf="brief" data-autogrow spellcheck="true" style="min-height:3rem;resize:vertical">${esc(b.brief || "")}</textarea>
+          </div>
+          <div class="field" style="margin:0.35rem 0 0"><label>Notes <span class="note">(fine points — not used for Draft)</span></label>
+            <textarea class="field-input" rows="2" data-bf="notes" data-autogrow spellcheck="true" style="min-height:2.5rem;resize:vertical" placeholder="Reminders to weave in later when you Keep going…">${esc(b.notes || "")}</textarea>
+          </div>
+        </div>
+        <div class="list-actions">
+          <button type="button" class="btn" data-bact="up" ${idx === 0 ? "disabled" : ""}>↑</button>
+          <button type="button" class="btn" data-bact="down" ${idx === beats.length - 1 ? "disabled" : ""}>↓</button>
+          <button type="button" class="btn warn" data-bact="del">Delete…</button>
+        </div>
+      </div>`;
+    }).join("");
 
-  const MD_FIELDS = {
-    beats: { input: "sc_beats", preview: "sc_beats_preview" },
-    draft: { input: "f_draft", preview: "f_draft_preview" },
-  };
-
-  function refreshMdPreview(key) {
-    const conf = MD_FIELDS[key];
-    if (!conf) return;
-    const input = $(conf.input);
-    const preview = $(conf.preview);
-    if (!input || !preview) return;
-    const raw = input.value || "";
-    preview.innerHTML = raw.trim()
-      ? mdToHtml(raw)
-      : `<p class="note" style="margin:0">Nothing here yet.</p>`;
-  }
-
-  function setMdFieldMode(key, mode, { preferPreviewIfEmpty = false } = {}) {
-    const conf = MD_FIELDS[key];
-    if (!conf) return;
-    const wrap = document.querySelector(`[data-md-field="${key}"]`);
-    const input = $(conf.input);
-    const preview = $(conf.preview);
-    if (!wrap || !input || !preview) return;
-    let next = mode === "edit" ? "edit" : "preview";
-    if (preferPreviewIfEmpty && !(input.value || "").trim()) next = "edit";
-    wrap.classList.toggle("is-preview", next === "preview");
-    wrap.classList.toggle("is-edit", next === "edit");
-    wrap.querySelectorAll(".md-mode").forEach((btn) => {
-      btn.classList.toggle("on", btn.dataset.mode === next);
-    });
-    preview.hidden = next !== "preview";
-    if (next === "preview") refreshMdPreview(key);
-  }
-
-  function wireMdField(key) {
-    const wrap = document.querySelector(`[data-md-field="${key}"]`);
-    const conf = MD_FIELDS[key];
-    if (!wrap || !conf) return;
-    wrap.querySelectorAll(".md-mode").forEach((btn) => {
-      btn.onclick = () => setMdFieldMode(key, btn.dataset.mode);
-    });
-    const input = $(conf.input);
-    if (input) {
-      input.addEventListener("input", () => {
-        if (wrap.classList.contains("is-preview")) refreshMdPreview(key);
+    el.querySelectorAll(".beat-row").forEach((row) => {
+      const id = row.dataset.beatId;
+      row.querySelectorAll("[data-bf]").forEach((input) => {
+        const save = async () => {
+          const patch = {};
+          row.querySelectorAll("[data-bf]").forEach((el2) => { patch[el2.dataset.bf] = el2.value; });
+          try {
+            await api(`/api/stories/${state.storyId}/chapters/${state.chapterId}/beats/${id}`, {
+              method: "PUT", body: JSON.stringify(patch),
+            });
+            const beat = state.beats.find((x) => x.id === id);
+            if (beat) Object.assign(beat, patch);
+            setSave("Saved");
+            renderBeatStrip();
+            if (state.selectedBeatId === id) fillBeatWritePane();
+          } catch { setSave("Couldn't save"); }
+        };
+        input.addEventListener("input", () => {
+          setSave("Saving…");
+          clearTimeout(state.saveTimer);
+          state.saveTimer = setTimeout(save, 1000);
+          autogrow(input);
+        });
+        input.addEventListener("blur", save);
       });
+      const up = row.querySelector('[data-bact="up"]');
+      const down = row.querySelector('[data-bact="down"]');
+      const del = row.querySelector('[data-bact="del"]');
+      const gotoWrite = row.querySelector('[data-bact="goto-write"]');
+      if (up) up.onclick = () => reorderBeat(id, -1);
+      if (down) down.onclick = () => reorderBeat(id, 1);
+      if (gotoWrite) {
+        gotoWrite.onclick = () => setStage("write", { beatId: id });
+      }
+      if (del) {
+        del.onclick = async () => {
+          const beat = state.beats.find((x) => x.id === id);
+          const hasWriting = !!(
+            ((beat && beat.prose) || "").trim() || ((beat && beat.summary) || "").trim()
+          );
+          if (hasWriting) {
+            if (!confirm(
+              "This beat has segment writing. Delete it anyway? This cannot be undone from Plan Apply.",
+            )) return;
+          } else if (!confirm("Delete this beat?")) {
+            return;
+          }
+          await api(`/api/stories/${state.storyId}/chapters/${state.chapterId}/beats/${id}`, {
+            method: "DELETE",
+          });
+          if (state.selectedBeatId === id) state.selectedBeatId = null;
+          await loadBeats();
+          renderBeatList();
+          renderBeatStrip();
+          fillBeatWritePane();
+          setSave("Saved");
+        };
+      }
+    });
+    autogrowAll(el);
+  }
+
+  function fillChapterSetupField(ch) {
+    const ta = $("planChapterSetup");
+    if (!ta) return;
+    const next = (ch && ch.setup) || "";
+    if (document.activeElement === ta) return; // don't clobber mid-edit
+    ta.value = next;
+    autogrow(ta);
+  }
+
+  let chapterSetupTimer = null;
+  function wireChapterSetupField() {
+    const ta = $("planChapterSetup");
+    if (!ta || ta.dataset.wired === "1") return;
+    ta.dataset.wired = "1";
+    const save = async () => {
+      if (!state.storyId || !state.chapterId || !state.token) return;
+      const setup = ta.value || "";
+      try {
+        const updated = await api(`/api/stories/${state.storyId}/chapters/${state.chapterId}`, {
+          method: "PUT",
+          body: JSON.stringify({ setup }),
+        });
+        if (state.chapterMeta && updated) {
+          state.chapterMeta.setup = updated.setup != null ? updated.setup : setup;
+        } else if (state.chapterMeta) {
+          state.chapterMeta.setup = setup;
+        }
+        setSave("Saved");
+      } catch {
+        setSave("Couldn't save");
+      }
+    };
+    ta.addEventListener("input", () => {
+      setSave("Saving…");
+      clearTimeout(chapterSetupTimer);
+      chapterSetupTimer = setTimeout(save, 1000);
+      autogrow(ta);
+    });
+    ta.addEventListener("blur", () => {
+      clearTimeout(chapterSetupTimer);
+      save();
+    });
+  }
+
+  function scrollPlanBeatIntoView(beatId) {
+    const id = beatId || state.selectedBeatId;
+    if (!id) return;
+    const row = document.querySelector(`#beatList .beat-row[data-beat-id="${CSS.escape(id)}"]`);
+    if (!row) return;
+    document.querySelectorAll("#beatList .beat-row.on").forEach((r) => {
+      if (r !== row) r.classList.remove("on");
+    });
+    row.classList.add("on");
+    // After plan pane is shown / layout settles.
+    requestAnimationFrame(() => {
+      row.scrollIntoView({ behavior: "smooth", block: "center", inline: "nearest" });
+    });
+  }
+
+  /** Plan/Write beat progress: Finished = beat summary filled; Started = segment prose; else Not started. */
+  function beatWritingStatus(b) {
+    if ((b.summary || "").trim()) {
+      return { cls: "unlocked", text: "Finished", title: "Beat summary filled" };
     }
+    if ((b.prose || "").trim()) {
+      return { cls: "gap", text: "Started", title: "Segment prose started; summary still empty" };
+    }
+    return { cls: "locked", text: "Not started", title: "No segment prose yet" };
+  }
+
+  function beatChipStatus(b) {
+    const st = beatWritingStatus(b);
+    if (st.text === "Finished") return { cls: "done", text: "done" };
+    if (st.text === "Started") return { cls: "started", text: "started" };
+    return { cls: "", text: "empty" };
+  }
+
+  function shortBeatLabel(label) {
+    const t = String(label || "Beat").trim();
+    return t.length > 18 ? `${t.slice(0, 16)}…` : t || "Beat";
+  }
+
+  function renderBeatStrip() {
+    const el = $("beatStrip");
+    if (!el) return;
+    const beats = state.beats || [];
+    if (!beats.length) {
+      el.innerHTML = `<p class="note" style="margin:0">Add beats in Plan first.</p>`;
+      return;
+    }
+    el.innerHTML = beats.map((b, idx) => {
+      const st = beatChipStatus(b);
+      const on = b.id === state.selectedBeatId;
+      const statusText = on && !(b.prose || "").trim() ? "now" : st.text;
+      const statusCls = on && !(b.prose || "").trim() ? "" : st.cls;
+      return `<button type="button" class="beat-chip ${on ? "on" : ""}" data-beat-pick="${b.id}">
+        <span class="n">${idx + 1}</span> ${esc(shortBeatLabel(b.label))}
+        <span class="st ${statusCls}">${esc(statusText)}</span>
+      </button>`;
+    }).join("");
+    el.querySelectorAll("[data-beat-pick]").forEach((btn) => {
+      btn.onclick = () => selectBeat(btn.dataset.beatPick);
+    });
+  }
+
+  async function selectBeat(beatId) {
+    if (state.selectedBeatId && state.selectedBeatId !== beatId) {
+      await saveSegmentProse();
+    }
+    state.selectedBeatId = beatId;
+    renderBeatStrip();
+    fillBeatWritePane();
+    await refreshWorkingPreview();
+  }
+
+  function fillBeatWritePane() {
+    const beat = selectedBeat();
+    const labelEl = $("beatContextLabel");
+    const briefEl = $("beatContextBrief");
+    const notesWrap = $("beatContextNotesWrap");
+    const notesEl = $("beatContextNotes");
+    const proseEl = $("f_segment");
+    const summaryEl = $("beatSummaryText");
+    const statusEl = $("beatSummaryStatus");
+    const fold = $("beatSummaryFold");
+    if (!beat) {
+      if (labelEl) labelEl.textContent = "—";
+      if (briefEl) briefEl.textContent = "Select a beat to write.";
+      if (notesWrap) notesWrap.classList.add("hidden");
+      if (notesEl) notesEl.textContent = "";
+      if (proseEl) proseEl.value = "";
+      if (summaryEl) summaryEl.value = "";
+      if (statusEl) {
+        statusEl.textContent = "Not done";
+        statusEl.className = "summary-fold-status badge gap";
+      }
+      if (fold) fold.classList.remove("is-done");
+      return;
+    }
+    const idx = state.beats.findIndex((b) => b.id === beat.id);
+    if (labelEl) labelEl.textContent = `${idx + 1}. ${beat.label || "Untitled beat"}`;
+    if (briefEl) briefEl.textContent = beat.brief || "—";
+    const notes = (beat.notes || "").trim();
+    if (notesWrap && notesEl) {
+      if (notes) {
+        notesEl.textContent = notes;
+        notesWrap.classList.remove("hidden");
+      } else {
+        notesEl.textContent = "";
+        notesWrap.classList.add("hidden");
+      }
+    }
+    if (proseEl) {
+      proseEl.value = beat.prose || "";
+      proseEl.style.height = "";
+    }
+    if (summaryEl) summaryEl.value = beat.summary || "";
+    const done = !!(beat.summary || "").trim();
+    if (statusEl) {
+      statusEl.textContent = done ? "Done" : "Not done";
+      statusEl.className = `summary-fold-status badge ${done ? "unlocked" : "gap"}`;
+    }
+    if (fold) fold.classList.toggle("is-done", done);
+    renderDraftBackdrop();
+    syncRewriteSelectionBtn();
+  }
+
+  function scheduleSegmentSave() {
+    setSave("Saving…");
+    clearTimeout(state.saveTimer);
+    state.saveTimer = setTimeout(saveSegmentProse, 1000);
+  }
+
+  async function saveSegmentProse() {
+    if (!state.chapterId || !state.selectedBeatId) return;
+    const prose = ($("f_segment") && $("f_segment").value) || "";
+    try {
+      await api(`/api/stories/${state.storyId}/chapters/${state.chapterId}/beats/${state.selectedBeatId}`, {
+        method: "PUT",
+        body: JSON.stringify({ prose }),
+      });
+      const beat = selectedBeat();
+      if (beat) beat.prose = prose;
+      setSave("Saved");
+      renderBeatStrip();
+      await refreshWorkingPreview();
+    } catch { setSave("Couldn't save"); }
+  }
+
+  function scheduleBeatSummarySave() {
+    setSave("Saving…");
+    clearTimeout(state.saveTimer);
+    state.saveTimer = setTimeout(saveBeatSummary, 1000);
+  }
+
+  async function saveBeatSummary() {
+    if (!state.chapterId || !state.selectedBeatId) return;
+    const summary = ($("beatSummaryText") && $("beatSummaryText").value) || "";
+    try {
+      await api(`/api/stories/${state.storyId}/chapters/${state.chapterId}/beats/${state.selectedBeatId}`, {
+        method: "PUT",
+        body: JSON.stringify({ summary }),
+      });
+      const beat = selectedBeat();
+      if (beat) beat.summary = summary;
+      setSave("Saved");
+      fillBeatWritePane();
+    } catch { setSave("Couldn't save"); }
+  }
+
+  async function reorderBeat(beatId, delta) {
+    const ids = state.beats.map((b) => b.id);
+    const i = ids.indexOf(beatId);
+    const j = i + delta;
+    if (i < 0 || j < 0 || j >= ids.length) return;
+    const swapped = ids.slice();
+    [swapped[i], swapped[j]] = [swapped[j], swapped[i]];
+    await api(`/api/stories/${state.storyId}/chapters/${state.chapterId}/beats/reorder`, {
+      method: "POST",
+      body: JSON.stringify({ ordered_ids: swapped }),
+    });
+    await loadBeats();
+    renderBeatList();
+    renderBeatStrip();
+    fillBeatWritePane();
+    setSave("Saved");
+  }
+
+  async function addBeat() {
+    if (!state.chapterId) return;
+    const created = await api(`/api/stories/${state.storyId}/chapters/${state.chapterId}/beats`, {
+      method: "POST",
+      body: JSON.stringify({ label: "", brief: "" }),
+    });
+    await loadBeats();
+    if (created && created.id) state.selectedBeatId = created.id;
+    renderBeatList();
+    renderBeatStrip();
+    fillBeatWritePane();
+    setSave("Saved");
+  }
+
+  async function refreshWorkingPreview() {
+    const el = $("workingChapterPreview");
+    if (!el || !state.chapterId) return;
+    let beats = state.beats || [];
+    // Prefer server assembly when available
+    try {
+      const working = await api(`/api/stories/${state.storyId}/chapters/${state.chapterId}/working`);
+      if (working && (working.prose || working.segments)) {
+        if (working.segments && working.segments.length) {
+          el.innerHTML = working.segments.map((s, i) => {
+            const prose = (s.prose || "").trim();
+            if (!prose) {
+              return `<p class="note"><strong>${i + 1} · ${esc(s.label || "Beat")}</strong> — not drafted yet</p>`;
+            }
+            return `<p class="note" style="margin-top:${i ? "0.65rem" : "0"}"><strong>${i + 1} · ${esc(s.label || "Beat")}</strong></p>
+              <div class="md prose">${mdToHtml(prose)}</div>`;
+          }).join("");
+          return;
+        }
+        if (working.prose) {
+          el.innerHTML = `<div class="md prose">${mdToHtml(working.prose)}</div>`;
+          return;
+        }
+      }
+    } catch {
+      // assemble client-side
+    }
+    if (!beats.length) {
+      el.innerHTML = `<p class="note" style="margin:0">No beats yet.</p>`;
+      return;
+    }
+    el.innerHTML = beats.map((b, i) => {
+      const prose = (b.prose || "").trim();
+      if (!prose) {
+        return `<p class="note"><strong>${i + 1} · ${esc(b.label || "Beat")}</strong> — not drafted yet</p>`;
+      }
+      return `<p class="note" style="margin-top:${i ? "0.65rem" : "0"}"><strong>${i + 1} · ${esc(b.label || "Beat")}</strong></p>
+        <div class="md prose">${mdToHtml(prose)}</div>`;
+    }).join("");
   }
 
   async function loadChapterWorkspace() {
-    if (!state.chapterId) return;
+    const chapterId = state.chapterId;
+    if (!chapterId) return;
+    const stillHere = () => state.tab === "chapter" && state.chapterId === chapterId;
+    state.rewriteUndo = [];
+    state.rewriteRedo = [];
+    clearRewriteHighlight();
+    syncRewriteUndoUi();
+    wireSegmentEditor();
+    wireChapterSetupField();
     const chapters = (await api(`/api/stories/${state.storyId}/chapters`)).chapters || [];
-    const ch = chapters.find((c) => c.id === state.chapterId);
-    $("crumb").textContent = ch
-      ? `Outline / Ch ${ch.sort_order}${ch.title ? " · " + ch.title : ""}`
-      : "Chapter";
-    $("crumb").classList.remove("hidden");
-    $("btnBackManuscript").classList.toggle("hidden", state.chapterReturn !== "manuscript");
-    fillOutlineBrief(ch);
+    if (!stillHere()) return;
+    const ch = chapters.find((c) => c.id === chapterId);
+    state.chapterMeta = ch || null;
+    renderChapterCrumb(ch);
+    const ret = chapterReturnTab();
+    if ($("btnBackOutline")) $("btnBackOutline").classList.toggle("hidden", ret !== "outline");
+    if ($("btnBackManuscript")) $("btnBackManuscript").classList.toggle("hidden", ret !== "manuscript");
+    if ($("btnBackFullStory")) $("btnBackFullStory").classList.toggle("hidden", ret !== "fullstory");
+    if ($("planChapterSummary")) {
+      $("planChapterSummary").textContent = (ch && (ch.summary || "").trim())
+        || "No chapter summary yet — add one on Outline (short intent). Use Chapter setup below for the full brief.";
+    }
+    fillChapterSetupField(ch);
 
-    const scene = await api(`/api/stories/${state.storyId}/chapters/${state.chapterId}/scene`);
-    $("sc_place").value = scene.place || "";
-    $("sc_goal").value = scene.goal || "";
-    $("sc_obstacle").value = scene.obstacle || "";
-    $("sc_pov").value = scene.pov || "";
-    $("sc_time").value = scene.time || "";
-    $("sc_beats").value = scene.beats || "";
-
-    const draft = await api(`/api/stories/${state.storyId}/chapters/${state.chapterId}/draft`);
-    $("f_draft").value = draft.prose || "";
-    setMdFieldMode("beats", "preview", { preferPreviewIfEmpty: true });
-    setMdFieldMode("draft", "preview", { preferPreviewIfEmpty: true });
+    await loadBeats();
+    if (!stillHere()) return;
+    renderBeatList();
+    renderBeatStrip();
+    fillBeatWritePane();
+    await refreshWorkingPreview();
     setStage(state.stage);
+    const segEl = $("f_segment");
+    if (segEl) segEl.style.height = "";
     autogrowAll($("tabChapter"));
   }
 
-  function setStage(stage) {
+  function setStage(stage, opts = {}) {
     state.stage = stage;
     document.querySelectorAll("#stageTabs button").forEach((b) => {
       b.classList.toggle("on", b.dataset.stage === stage);
-      b.classList.toggle("active", b.dataset.stage === stage);
+      b.setAttribute("aria-selected", b.dataset.stage === stage ? "true" : "false");
     });
-    $("stagePlan").classList.toggle("hidden", stage !== "plan");
-    $("stageWrite").classList.toggle("hidden", stage !== "write");
+    document.querySelectorAll(".chapter-path .step").forEach((s) => {
+      s.classList.toggle("on", s.dataset.path === stage);
+    });
+    if ($("stagePlan")) {
+      $("stagePlan").classList.toggle("hidden", stage !== "plan");
+      $("stagePlan").classList.toggle("on", stage === "plan");
+    }
+    if ($("stageWrite")) {
+      $("stageWrite").classList.toggle("hidden", stage !== "write");
+      $("stageWrite").classList.toggle("on", stage === "write");
+    }
+    if (stage === "write") {
+      const beats = state.beats || [];
+      // Prefer explicit beatId, else keep the current selection (e.g. after Summarize
+      // Apply reloads the workspace — do not jump to the next empty beat).
+      const prefer =
+        (opts.beatId && beats.some((b) => b.id === opts.beatId) && opts.beatId)
+        || (state.selectedBeatId && beats.some((b) => b.id === state.selectedBeatId) && state.selectedBeatId)
+        || null;
+      const id = prefer || pickDefaultWriteBeatId(beats);
+      if (id) {
+        state.selectedBeatId = id;
+        renderBeatStrip();
+        fillBeatWritePane();
+        refreshWorkingPreview().catch(() => {});
+      }
+    }
+    if (stage === "plan") {
+      // Keep the beat you were writing selected and scroll it into view on the list.
+      if (opts.beatId && (state.beats || []).some((b) => b.id === opts.beatId)) {
+        state.selectedBeatId = opts.beatId;
+      }
+      renderBeatList();
+      scrollPlanBeatIntoView(state.selectedBeatId);
+    }
     updateFieldsLabel();
     loadChat();
   }
 
-  function scheduleSceneSave() {
-    setSave("Saving…");
-    clearTimeout(state.saveTimer);
-    state.saveTimer = setTimeout(saveScene, 1000);
-  }
-
-  async function saveScene() {
-    if (!state.chapterId) return;
-    try {
-      await api(`/api/stories/${state.storyId}/chapters/${state.chapterId}/scene`, {
-        method: "PUT",
-        body: JSON.stringify({
-          place: $("sc_place").value, goal: $("sc_goal").value,
-          obstacle: $("sc_obstacle").value, pov: $("sc_pov").value,
-          time: $("sc_time").value, beats: $("sc_beats").value,
-        }),
-      });
-      setSave("Saved");
-    } catch { setSave("Couldn't save"); }
-  }
-
-  function scheduleDraftSave() {
-    setSave("Saving…");
-    clearTimeout(state.saveTimer);
-    state.saveTimer = setTimeout(saveDraft, 1000);
-  }
-
-  async function saveDraft() {
-    if (!state.chapterId) return;
-    try {
-      await api(`/api/stories/${state.storyId}/chapters/${state.chapterId}/draft`, {
-        method: "PUT",
-        body: JSON.stringify({ prose: $("f_draft").value }),
-      });
-      setSave("Saved");
-    } catch { setSave("Couldn't save"); }
-  }
-
-  function setNotesDeltaBar(delta) {
+  function setNotesDeltaBar(delta, { title, hint, buttonLabel } = {}) {
     const bar = $("notesDeltaBar");
     const preview = $("notesDeltaPreview");
     if (!bar || !preview) return;
@@ -1291,20 +2636,78 @@
       preview.textContent = "";
       return;
     }
+    if ($("notesDeltaTitle")) {
+      $("notesDeltaTitle").textContent = title || "Suggested Continuity update";
+    }
+    if ($("notesDeltaHint")) {
+      $("notesDeltaHint").textContent = hint
+        || "Review, then Apply — this writes rolling notes and character evolution.";
+    }
+    if ($("btnApplyNotesDelta")) {
+      $("btnApplyNotesDelta").textContent = buttonLabel || "Apply Continuity update";
+    }
     preview.textContent = text;
     bar.classList.remove("hidden");
+  }
+
+  function continuityProposalPreview(parsed) {
+    if (!parsed || typeof parsed !== "object") return "";
+    const notes = (parsed.rolling_notes || "").trim();
+    const evo = Array.isArray(parsed.character_evolution) ? parsed.character_evolution : [];
+    const evoLines = evo.map((item) => {
+      const who = (item && (item.name || item.character_id)) || "Character";
+      const text = (item && item.evolution) || "";
+      return `• ${who}: ${text}`;
+    }).join("\n");
+    const parts = [];
+    if (notes) parts.push(`Rolling notes:\n${notes}`);
+    if (evoLines) parts.push(`Character evolution:\n${evoLines}`);
+    if (!parts.length) parts.push("(Empty Continuity update — Apply still clears the pending proposal.)");
+    return parts.join("\n\n");
+  }
+
+  function offerContinuityProposal(parsed) {
+    if (!parsed) return;
+    state.pendingParsed = parsed;
+    state.pendingJobType = "continuity_update";
+    state.pendingNotesDelta = null;
+    setNotesDeltaBar(continuityProposalPreview(parsed), {
+      title: "Continuity update ready (from Save Chapter)",
+      hint: "Apply writes rolling notes + character evolution. Until then, Continuity stays empty even though the chapter is in Manuscript.",
+      buttonLabel: "Apply Continuity update",
+    });
+    setAiStatus("Saved to Manuscript — Apply Continuity update on this page");
   }
 
   function offerPendingNotesDelta(delta, { goContinuity = false } = {}) {
     const text = (delta || "").trim();
     state.pendingNotesDelta = text || null;
-    setNotesDeltaBar(state.pendingNotesDelta);
+    if (state.pendingJobType === "continuity_update" && state.pendingParsed) {
+      // Full Continuity proposal takes precedence over notes-only delta.
+      return;
+    }
+    setNotesDeltaBar(state.pendingNotesDelta, {
+      title: "Suggested rolling-notes update",
+      hint: "Appends to rolling notes only (not character evolution).",
+      buttonLabel: "Apply notes",
+    });
     if (text && goContinuity) {
       setAiStatus("Summary saved — review suggested rolling-notes update on Continuity");
     }
   }
 
   async function applyPendingNotesDelta() {
+    // Save Chapter Continuity proposal (notes + evolution)
+    if (state.pendingJobType === "continuity_update" && state.pendingParsed) {
+      try {
+        await applyPending();
+        setNotesDeltaBar(null);
+        setAiStatus("Continuity applied — rolling notes and character evolution saved");
+      } catch (e) {
+        setAiStatus(e.message || "Continuity Apply failed");
+      }
+      return;
+    }
     const delta = (state.pendingNotesDelta || "").trim();
     if (!delta) return;
     const current = $("f_rolling_notes").value || "";
@@ -1331,57 +2734,89 @@
     const data = await api(`/api/stories/${state.storyId}/continuity`);
     $("f_rolling_notes").value = data.rolling_notes || "";
     autogrow($("f_rolling_notes"));
-    setNotesDeltaBar(state.pendingNotesDelta);
-    const sums = data.summaries || [];
-    $("summaryList").innerHTML = sums.length
-      ? sums.map((s) => `
-          <div class="field" style="margin:0.85rem 0" data-summary-card="${s.chapter_id}">
-            <div class="field-label-row">
-              <strong>Ch ${s.sort_order} ${esc(s.title || "")}</strong>
-              <button type="button" class="btn" data-regen="${s.chapter_id}">Regenerate</button>
-            </div>
-            <textarea class="field-input" rows="4" data-summary="${s.chapter_id}" data-autogrow spellcheck="true">${esc(s.summary || "")}</textarea>
-          </div>`).join("")
-      : `<p class="note">No chapter summaries yet — they appear after Save chapter (or import).</p>`;
-    $("summaryList").querySelectorAll("[data-summary]").forEach((ta) => {
-      const chapterId = ta.dataset.summary;
-      const save = async () => {
-        try {
-          await api(`/api/stories/${state.storyId}/chapters/${chapterId}/summary`, {
-            method: "PUT",
-            body: JSON.stringify({ summary: ta.value }),
-          });
-          setSave("Saved");
-        } catch { setSave("Couldn't save"); }
-      };
-      ta.addEventListener("input", () => {
-        setSave("Saving…");
-        clearTimeout(state.saveTimer);
-        state.saveTimer = setTimeout(save, 1000);
-        autogrow(ta);
+    // Restore the visible Apply banner. Do NOT wipe a pending Continuity proposal
+    // with null pendingNotesDelta (that was hiding the bar right after Save Chapter).
+    if (state.pendingJobType === "continuity_update" && state.pendingParsed) {
+      setNotesDeltaBar(continuityProposalPreview(state.pendingParsed), {
+        title: "Continuity update ready (from Save Chapter)",
+        hint: "Apply writes rolling notes + character evolution. Until then, Continuity stays empty even though the chapter is in Manuscript.",
+        buttonLabel: "Apply Continuity update",
       });
-      ta.addEventListener("blur", save);
-    });
-    autogrowAll($("summaryList"));
-    $("summaryList").querySelectorAll("[data-regen]").forEach((b) => {
-      b.onclick = async () => {
-        setAiStatus("Regenerating summary…");
+    } else {
+      setNotesDeltaBar(state.pendingNotesDelta, {
+        title: "Suggested rolling-notes update",
+        hint: "Appends to rolling notes only (not character evolution).",
+        buttonLabel: "Apply notes",
+      });
+    }
+
+    const evo = data.character_evolution || {};
+    const asOf = evo.as_of_label || evo.as_of_title || (
+      evo.as_of_chapter_id
+        ? `Chapter ${evo.as_of_sort_order || ""}`.trim()
+        : null
+    );
+    if ($("evoAsOf")) {
+      if (asOf) {
+        $("evoAsOf").textContent = `As of end of ${asOf}`;
+      } else if (state.pendingJobType === "continuity_update" && state.pendingParsed) {
+        $("evoAsOf").textContent =
+          "Chapter is saved — Apply the Continuity update above to write evolution here.";
+      } else {
+        $("evoAsOf").textContent =
+          "No character evolution yet. After Save Chapter, Apply the Continuity update (or edit by hand).";
+      }
+    }
+    const charsMap = evo.characters || {};
+    const evoList = $("evoList");
+    if (evoList) {
+      const entries = Object.entries(charsMap);
+      if (!entries.length) {
+        evoList.innerHTML = `<p class="note" style="margin:0">No character evolution yet.</p>`;
+      } else {
+        // Prefer cast names when available
+        let nameById = {};
         try {
-          const res = await api(`/api/stories/${state.storyId}/chapters/${b.dataset.regen}/summary/regenerate`, {
-            method: "POST",
+          const cast = await api(`/api/stories/${state.storyId}/characters`);
+          (cast.characters || []).forEach((c) => { nameById[c.id] = c.name; });
+        } catch { /* ignore */ }
+        evoList.innerHTML = entries.map(([id, text]) => `
+          <div class="evo-card" data-evo-id="${esc(id)}">
+            <strong>${esc(nameById[id] || id)}</strong>
+            <textarea class="field-input" rows="3" data-evo="${esc(id)}" data-autogrow spellcheck="true" style="margin-top:0.35rem;min-height:4rem;resize:vertical">${esc(typeof text === "string" ? text : (text && text.text) || "")}</textarea>
+          </div>`).join("");
+        evoList.querySelectorAll("[data-evo]").forEach((ta) => {
+          const charId = ta.dataset.evo;
+          const save = async () => {
+            try {
+              const nextChars = { ...charsMap };
+              nextChars[charId] = ta.value;
+              await api(`/api/stories/${state.storyId}/continuity/evolution`, {
+                method: "PUT",
+                body: JSON.stringify({
+                  as_of_chapter_id: evo.as_of_chapter_id || null,
+                  as_of_sort_order: evo.as_of_sort_order || null,
+                  as_of_title: evo.as_of_title || null,
+                  characters: nextChars,
+                }),
+              });
+              charsMap[charId] = ta.value;
+              setSave("Saved");
+            } catch {
+              setSave("Couldn't save");
+            }
+          };
+          ta.addEventListener("input", () => {
+            setSave("Saving…");
+            clearTimeout(state.saveTimer);
+            state.saveTimer = setTimeout(save, 1000);
+            autogrow(ta);
           });
-          if (res && res.rolling_notes_delta) {
-            offerPendingNotesDelta(res.rolling_notes_delta);
-          }
-          await loadContinuity();
-          setAiStatus(res && res.rolling_notes_delta
-            ? "Summary updated — suggested notes delta ready to Apply"
-            : "Summary updated");
-        } catch (e) {
-          setAiStatus(e.message || "Summary failed");
-        }
-      };
-    });
+          ta.addEventListener("blur", save);
+        });
+        autogrowAll(evoList);
+      }
+    }
   }
 
   async function loadAiLog() {
@@ -1400,13 +2835,351 @@
       : `<p class="muted">No AI interactions yet.</p>`;
   }
 
+  function syncIdleSettingsUi() {
+    const on = !!( $("s_idle_enabled") && $("s_idle_enabled").checked );
+    if ($("s_idle_minutes")) $("s_idle_minutes").disabled = !on;
+  }
+
+  function fillModelSelect(models, selected) {
+    const sel = $("s_ollama_model");
+    if (!sel) return;
+    const want = String(selected || "").trim();
+    const list = Array.isArray(models) ? models.slice() : [];
+    if (want && !list.includes(want)) list.unshift(want);
+    sel.innerHTML = "";
+    if (!list.length) {
+      const opt = document.createElement("option");
+      opt.value = want;
+      opt.textContent = want || "(no models found — check URL / Refresh)";
+      sel.appendChild(opt);
+      return;
+    }
+    list.forEach((name) => {
+      const opt = document.createElement("option");
+      opt.value = name;
+      opt.textContent = name;
+      if (name === want) opt.selected = true;
+      sel.appendChild(opt);
+    });
+    if (want) sel.value = want;
+  }
+
+  async function refreshOllamaModels({ quiet = false } = {}) {
+    const sel = $("s_ollama_model");
+    const hint = $("s_ollama_model_hint");
+    const current = sel ? sel.value : "";
+    const base = ($("s_ollama_url") && $("s_ollama_url").value || "").trim();
+    const q = base ? `?base_url=${encodeURIComponent(base)}` : "";
+    if (!quiet && $("settingsMsg")) $("settingsMsg").textContent = "Loading models…";
+    try {
+      const r = await api(`/api/ollama/models${q}`);
+      fillModelSelect(r.models || [], current || r.ollama_model || "");
+      if (hint) {
+        hint.textContent = r.ok
+          ? `${(r.models || []).length} model(s) from ${r.ollama_base_url}. Save after switching.`
+          : `Couldn't list models (${r.error || "unreachable"}). Check the base URL.`;
+      }
+      if (!quiet && $("settingsMsg")) {
+        $("settingsMsg").textContent = r.ok
+          ? `Loaded ${(r.models || []).length} model(s)`
+          : `Ollama unreachable (${r.error || "?"})`;
+      }
+      return r;
+    } catch (e) {
+      fillModelSelect([], current);
+      if (hint) hint.textContent = "Couldn't list models — check the base URL / network.";
+      if (!quiet && $("settingsMsg")) $("settingsMsg").textContent = e.message || "Failed to list models";
+      return null;
+    }
+  }
+
   async function loadSettings() {
     const s = await api("/api/settings");
     $("s_ollama_url").value = s.ollama_base_url || "";
-    $("s_ollama_model").value = s.ollama_model || "";
+    fillModelSelect([], s.ollama_model || "");
     if ($("s_tts_url")) $("s_tts_url").value = s.tts_base_url || "";
     $("s_ollama_think").checked = !!s.ollama_think;
-    $("s_idle").value = `${s.idle_lock_minutes} minutes (read-only)`;
+    state.draftSelfReview = !!s.draft_self_review;
+    if ($("s_draft_self_review")) $("s_draft_self_review").checked = state.draftSelfReview;
+    if ($("s_idle_enabled")) {
+      $("s_idle_enabled").checked = s.idle_lock_enabled !== false;
+    }
+    if ($("s_idle_minutes")) {
+      $("s_idle_minutes").value = String(s.idle_lock_minutes || 30);
+    }
+    syncThemeControls();
+    syncIdleSettingsUi();
+    const listed = await refreshOllamaModels({ quiet: true });
+    fillModelSelect((listed && listed.models) || [], s.ollama_model || "");
+  }
+
+  function neighborParagraphContext(full, start, end, neighborParas = 3) {
+    const beforeAll = full.slice(0, start);
+    const afterAll = full.slice(end);
+    const beforeParts = beforeAll.split(/\n\n+/);
+    const afterParts = afterAll.split(/\n\n+/);
+    const before = beforeParts.slice(-neighborParas).join("\n\n").trim();
+    const after = afterParts.slice(0, neighborParas).join("\n\n").trim();
+    return { before, after, selected: full.slice(start, end) };
+  }
+
+  function stripModelFences(text) {
+    let t = String(text || "").trim();
+    if (t.startsWith("```")) {
+      t = t.replace(/^```(?:\w+)?\n?/, "").replace(/\n?```$/, "").trim();
+    }
+    return t;
+  }
+
+  function syncRewriteSelectionBtn() {
+    const btn = $("btnRewriteSelection");
+    const ta = $("f_segment");
+    if (!btn || !ta) return;
+    const hasSel = ta.selectionStart !== ta.selectionEnd
+      && !!(ta.value.slice(ta.selectionStart, ta.selectionEnd).trim());
+    btn.disabled = !!state.aiBusy;
+    btn.classList.toggle("is-ready", hasSel && !state.aiBusy);
+    btn.title = hasSel
+      ? "Rewrite the selected passage"
+      : "Select a passage in the segment, then click Rewrite selection…";
+    syncRewriteUndoUi();
+  }
+
+  function syncRewriteUndoUi() {
+    const canUndo = state.rewriteUndo.length > 0;
+    const canRedo = state.rewriteRedo.length > 0;
+    const bar = $("rewriteHighlightBar");
+    if (bar) bar.classList.toggle("hidden", !canUndo && !canRedo);
+    [
+      ["btnUndoRewrite", canUndo],
+      ["btnUndoRewrite2", canUndo],
+      ["btnRedoRewrite", canRedo],
+      ["btnRedoRewrite2", canRedo],
+    ].forEach(([id, on]) => {
+      const el = $(id);
+      if (!el) return;
+      el.disabled = !on;
+      el.classList.toggle("hidden", id.endsWith("2") && !on && !canUndo && !canRedo);
+      if (id.endsWith("2")) el.classList.toggle("hidden", !on && !(id.includes("Undo") ? canUndo : canRedo));
+    });
+    if ($("btnUndoRewrite2")) $("btnUndoRewrite2").classList.toggle("hidden", !canUndo);
+    if ($("btnRedoRewrite2")) $("btnRedoRewrite2").classList.toggle("hidden", !canRedo);
+  }
+
+  function scrollDraftToOffset(ta, offset) {
+    if (!ta) return;
+    const style = window.getComputedStyle(ta);
+    let lineHeight = parseFloat(style.lineHeight);
+    if (!Number.isFinite(lineHeight) || lineHeight < 8) {
+      const fs = parseFloat(style.fontSize) || 16;
+      lineHeight = fs * 1.65;
+    }
+    const linesBefore = ta.value.slice(0, offset).split("\n").length - 1;
+    const target = Math.max(0, linesBefore * lineHeight - ta.clientHeight * 0.28);
+    ta.scrollTop = target;
+    syncDraftBackdropScroll();
+  }
+
+  function renderDraftBackdrop() {
+    const ta = $("f_segment");
+    const backdrop = $("f_draft_backdrop");
+    if (!ta || !backdrop) return;
+    const text = ta.value || "";
+    const hl = state.rewriteHighlight;
+    const escHtml = (s) => String(s)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;");
+    if (!hl || hl.start == null || hl.end == null || hl.start >= hl.end) {
+      backdrop.innerHTML = escHtml(text) + "\n";
+      return;
+    }
+    const lo = Math.max(0, Math.min(hl.start, text.length));
+    const hi = Math.max(lo, Math.min(hl.end, text.length));
+    backdrop.innerHTML =
+      escHtml(text.slice(0, lo)) +
+      `<mark class="rewrite-mark">` + escHtml(text.slice(lo, hi)) + `</mark>` +
+      escHtml(text.slice(hi)) +
+      "\n";
+  }
+
+  function syncDraftBackdropScroll() {
+    const ta = $("f_segment");
+    const backdrop = $("f_draft_backdrop");
+    if (!ta || !backdrop) return;
+    backdrop.scrollTop = ta.scrollTop;
+    backdrop.scrollLeft = ta.scrollLeft;
+  }
+
+  function clearRewriteHighlight() {
+    state.rewriteHighlight = null;
+    renderDraftBackdrop();
+  }
+
+  function markRewrittenRange(ta, start, end, message) {
+    if (!ta) return;
+    setMdFieldMode("draft", "edit");
+    const lo = Math.max(0, Math.min(start, end));
+    const hi = Math.max(lo, Math.min(ta.value.length, Math.max(start, end)));
+    state.rewriteHighlight = { start: lo, end: hi };
+    renderDraftBackdrop();
+    try {
+      ta.focus({ preventScroll: true });
+    } catch { ta.focus(); }
+    // Keep native selection too, but yellow mark stays even after blur.
+    ta.setSelectionRange(lo, hi);
+    scrollDraftToOffset(ta, lo);
+    const wrap = $("draftEditorWrap");
+    if (wrap) {
+      wrap.classList.add("rewrite-flash");
+      if (state.rewriteFlashTimer) clearTimeout(state.rewriteFlashTimer);
+      state.rewriteFlashTimer = setTimeout(() => wrap.classList.remove("rewrite-flash"), 2200);
+    }
+    const msg = $("rewriteHighlightMsg");
+    if (msg) msg.textContent = message || "Rewritten passage stays highlighted in yellow (even if you click away).";
+    const bar = $("rewriteHighlightBar");
+    if (bar) bar.classList.remove("hidden");
+    syncRewriteUndoUi();
+  }
+
+  async function applyDraftProse(prose, { highlight, status, mode = "replace" } = {}) {
+    await api(`/api/stories/${state.storyId}/ai/apply-prose`, {
+      method: "POST",
+      body: JSON.stringify({
+        chapter_id: state.chapterId,
+        beat_id: state.selectedBeatId,
+        prose,
+        mode,
+      }),
+    });
+    const ta = $("f_segment");
+    const beat = selectedBeat();
+    let next = prose;
+    if (mode === "append" && beat) {
+      const prev = (beat.prose || "").replace(/\n+$/, "");
+      const more = (prose || "").replace(/^\n+/, "");
+      next = prev ? `${prev}\n\n${more}` : more;
+    }
+    if (ta) ta.value = next;
+    if (beat) beat.prose = next;
+    setSave("Saved");
+    if (highlight) markRewrittenRange(ta, highlight.start, highlight.end, status);
+    else renderDraftBackdrop();
+    syncRewriteSelectionBtn();
+  }
+
+  async function undoRewrite() {
+    if (!state.rewriteUndo.length || state.aiBusy) return;
+    const ta = $("f_segment");
+    const current = ta ? ta.value : "";
+    const snap = state.rewriteUndo.pop();
+    state.rewriteRedo.push({
+      prose: current,
+      highlight: snap.afterHighlight || snap.highlight,
+    });
+    await applyDraftProse(snap.prose, {
+      highlight: snap.highlight,
+      status: "Undo — original passage selected below.",
+    });
+    setAiStatus("Rewrite undone");
+  }
+
+  async function redoRewrite() {
+    if (!state.rewriteRedo.length || state.aiBusy) return;
+    const ta = $("f_segment");
+    const current = ta ? ta.value : "";
+    const snap = state.rewriteRedo.pop();
+    state.rewriteUndo.push({
+      prose: current,
+      highlight: snap.highlight,
+      afterHighlight: snap.highlight,
+    });
+    await applyDraftProse(snap.prose, {
+      highlight: snap.highlight,
+      status: "Redo — rewritten passage selected below.",
+    });
+    setAiStatus("Rewrite redone");
+  }
+
+  function openRewriteSelectionModal() {
+    const ta = $("f_segment");
+    if (!ta || ta.selectionStart === ta.selectionEnd || !ta.value.slice(ta.selectionStart, ta.selectionEnd).trim()) {
+      setAiStatus("Select the passage to rewrite first (click-drag in the segment).");
+      syncRewriteSelectionBtn();
+      return;
+    }
+    const start = ta.selectionStart;
+    const end = ta.selectionEnd;
+    const selected = ta.value.slice(start, end);
+    state.selectionRewrite = { start, end, selected };
+    const quote = $("rewriteSelQuote");
+    if (quote) {
+      quote.textContent = selected.length > 1200
+        ? `${selected.slice(0, 1200)}\n…`
+        : selected;
+    }
+    if ($("rewriteSelFeedback")) $("rewriteSelFeedback").value = "";
+    const modal = $("rewriteSelectionModal");
+    if (modal) {
+      modal.classList.remove("hidden");
+      modal.classList.add("open");
+    }
+    setTimeout(() => $("rewriteSelFeedback") && $("rewriteSelFeedback").focus(), 0);
+  }
+
+  function closeRewriteSelectionModal() {
+    const modal = $("rewriteSelectionModal");
+    if (modal) {
+      modal.classList.add("hidden");
+      modal.classList.remove("open");
+    }
+  }
+
+  async function runSelectionRewrite() {
+    const fb = ($("rewriteSelFeedback") && $("rewriteSelFeedback").value || "").trim();
+    if (!fb) {
+      alert("Describe what should change in the selection.");
+      return;
+    }
+    const sel = state.selectionRewrite;
+    const ta = $("f_segment");
+    if (!sel || !ta) return;
+    // Re-read range in case draft changed; prefer saved range if text still matches
+    let start = sel.start;
+    let end = sel.end;
+    if (ta.value.slice(start, end) !== sel.selected) {
+      const idx = ta.value.indexOf(sel.selected);
+      if (idx < 0) {
+        alert("Selected text changed — select it again.");
+        closeRewriteSelectionModal();
+        return;
+      }
+      start = idx;
+      end = idx + sel.selected.length;
+    }
+    const ctx = neighborParagraphContext(ta.value, start, end, 3);
+    const message = [
+      "Rewrite ONLY the SELECTED passage per FEEDBACK.",
+      "Do not rewrite or echo BEFORE/AFTER. Return only the replacement text.",
+      "",
+      "=== BEFORE ===",
+      ctx.before || "(start of draft)",
+      "",
+      "=== SELECTED ===",
+      ctx.selected,
+      "",
+      "=== AFTER ===",
+      ctx.after || "(end of draft)",
+      "",
+      "=== FEEDBACK ===",
+      fb,
+    ].join("\n");
+    closeRewriteSelectionModal();
+    state.selectionRewrite = { start, end, selected: ctx.selected, feedback: fb };
+    await runJob("write_selection_rewrite", message, {
+      silentUser: true,
+      selectionRewrite: true,
+    });
   }
 
   function looksLikeJsonBlob(text) {
@@ -1487,15 +3260,21 @@
   }
 
   function isExtractJob(jobType) {
-    return !!jobType && (jobType.endsWith("_extract") || jobType === "continuity_notes_extract");
+    return !!jobType && (
+      jobType.endsWith("_extract")
+      || jobType === "continuity_update"
+      || jobType === "segment_summary"
+      || jobType === "refresh_chapter_summary"
+    );
   }
 
   function extractConfirmCopy(jobType) {
     if (jobType === "intake_extract") return "Updated the intake fields from our conversation.";
     if (jobType === "cast_extract") return "Updated the cast from our conversation.";
     if (jobType === "outline_extract") return "Updated chapter suggestions from our conversation.";
-    if (jobType === "chapter_plan_extract") return "Applied the plan to the scene card and beats.";
-    if (jobType === "continuity_notes_extract") return "Updated rolling notes from our conversation.";
+    if (jobType === "beat_plan_extract") return "Applied beats to the list.";
+    if (jobType === "continuity_update") return "Updated rolling notes and character evolution.";
+    if (jobType === "refresh_chapter_summary") return "Refreshed the chapter summary from prose.";
     return "Updated the fields from our conversation.";
   }
 
@@ -1522,12 +3301,23 @@
       return;
     }
     const label = scope === "chapter"
-      ? `Chapter · ${state.stage === "plan" ? "Plan" : "Write"}`
+      ? `Chapter · ${state.stage === "plan" ? "beats" : "segment"}`
       : scope[0].toUpperCase() + scope.slice(1);
     $("chatScope").textContent = label;
+    if ($("chatScopeMobile")) $("chatScopeMobile").textContent = label;
+    if ($("mChipScope")) $("mChipScope").textContent = label;
+    if ($("composeHint")) {
+      $("composeHint").textContent = scope === "chapter"
+        ? (state.stage === "plan"
+          ? "Plan: write Chapter setup, then ask chat to draft beats from it → Apply beats to list."
+          : "Write: revise feedback only — use Draft with AI / Keep going for new prose. No plan chat in the write pack.")
+        : "Need more room? Expand chat pulls this panel over the form.";
+    }
     updateFieldsLabel();
+    syncMobileChrome();
 
-    if (HANDOFF_CHAIN[scope]) {
+    // Optional one-time seed from prior scopes — never after user cleared this scope.
+    if (HANDOFF_CHAIN[scope] && !state.skipHandoffScopes[scope]) {
       await maybeHandoff(scope);
     }
 
@@ -1640,18 +3430,39 @@
 
   async function applyPending() {
     if (!state.pendingParsed || !state.pendingJobType) return;
-    const result = await api(`/api/stories/${state.storyId}/ai/apply`, {
-      method: "POST",
-      body: JSON.stringify({
-        job_type: state.pendingJobType,
-        parsed: state.pendingParsed,
-        character_id: state.selectedChar || null,
-        chapter_id: state.chapterId || null,
-      }),
-    });
+    const appliedJob = state.pendingJobType;
+    const applyChapterId = state.pendingChapterId || state.chapterId || null;
+    let result;
+    try {
+      result = await api(`/api/stories/${state.storyId}/ai/apply`, {
+        method: "POST",
+        body: JSON.stringify({
+          job_type: state.pendingJobType,
+          parsed: state.pendingParsed,
+          character_id: state.selectedChar || null,
+          chapter_id: applyChapterId,
+          beat_id: state.selectedBeatId || null,
+        }),
+      });
+    } catch (e) {
+      setAiStatus(e.message || "Apply failed");
+      throw e;
+    }
     state.pendingParsed = null;
-    $("applyBar").classList.remove("hidden");
-    setAiStatus("Fields updated — Undo available");
+    state.pendingJobType = null;
+    state.pendingChapterId = null;
+    $("applyBar").classList.add("hidden");
+    if ($("btnApply")) $("btnApply").textContent = "Apply";
+    const n = Array.isArray(result && result.result) ? result.result.length : null;
+    if (appliedJob === "outline_extract" && n === 0) {
+      setAiStatus("Apply ran but added no chapters — try Apply again or add by hand");
+    } else if (appliedJob === "outline_extract" && n != null) {
+      setAiStatus(`Outline updated (${n} chapter${n === 1 ? "" : "s"}) — Undo available`);
+    } else if (appliedJob === "refresh_chapter_summary") {
+      setAiStatus("Chapter summary updated from prose — Undo available");
+    } else {
+      setAiStatus("Fields updated — Undo available");
+    }
     if (state.tab === "intake") await loadCanon();
     if (state.tab === "cast") {
       if (result && result.selected_id) state.selectedChar = result.selected_id;
@@ -1659,11 +3470,19 @@
         state.selectedChar = result.created_ids[0];
       }
       await loadCast();
+      const n = Array.isArray(result && result.created_ids) ? result.created_ids.length
+        : (Array.isArray(result && result.result) ? result.result.length : 0);
+      if (appliedJob === "cast_extract" && n > 1) {
+        setAiStatus(`Cast updated — ${n} people on the list (tap a name to open each sheet)`);
+      }
     }
-    if (state.tab === "outline") await loadOutline();
-    if (state.tab === "continuity") await loadContinuity();
+    if (state.tab === "outline" || appliedJob === "refresh_chapter_summary" || appliedJob === "outline_extract") {
+      await loadOutline();
+    }
+    if (state.tab === "continuity" || appliedJob === "continuity_update") await loadContinuity();
     if (state.tab === "chapter") await loadChapterWorkspace();
     await refreshMeter();
+    return result;
   }
 
   async function runJob(jobType, message, opts = {}) {
@@ -1672,6 +3491,7 @@
     state.pendingParsed = null;
     state.pendingProse = null;
     state.pendingJobType = jobType;
+    state.pendingChapterId = opts.chapterIdOverride || state.chapterId || null;
     state.lastDoneWasCutoff = false;
     $("applyBar").classList.add("hidden");
     $("continueBar").classList.add("hidden");
@@ -1691,7 +3511,8 @@
       message,
       job_type: jobType,
       character_id: state.selectedChar || null,
-      chapter_id: state.chapterId || null,
+      chapter_id: opts.chapterIdOverride || state.chapterId || null,
+      beat_id: opts.beatIdOverride || state.selectedBeatId || null,
     };
     const ctrl = new AbortController();
     state.abort = ctrl;
@@ -1706,7 +3527,15 @@
         body: JSON.stringify(body),
         signal: ctrl.signal,
       });
-      if (!res.ok) throw new Error("AI request failed");
+      if (!res.ok) {
+        if (res.status === 401) {
+          await sessionLostLocally(
+            "Session ended during AI — unlock again. Often a server restart or another tab opened this story.",
+          );
+          return;
+        }
+        throw new Error("AI request failed");
+      }
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
       let buf = "";
@@ -1725,13 +3554,22 @@
           if (ev.event === "meter") setMeter(ev.meter);
           if (ev.event === "status") {
             const phase = ev.phase;
-            if (phase === "connecting") startElapsed("Connecting to Ollama on your PC…");
+            if (ev.detail) setAiStatus(ev.detail);
+            if (phase === "connecting") startElapsed(ev.detail || "Connecting to Ollama on your PC…");
             else if (phase === "loading_model") {
               startElapsed("Loading model on PC… often 20–40s the first time after idle");
             } else if (phase === "generating") {
-              const draftish = ["chapter_draft", "chapter_continue", "chapter_revise"].includes(jobType);
-              startElapsed(draftish ? "Drafting…" : "Replying…");
+              const draftish = [
+                "write_segment", "write_segment_continue", "write_segment_revise",
+                "segment_summary",
+              ].includes(jobType);
+              if (jobType === "chapter_draft_review" || jobType === "write_segment_review") {
+                startElapsed("Reviewing segment…");
+              } else if (jobType === "write_selection_rewrite") startElapsed("Rewriting selection…");
+              else startElapsed(draftish ? "Drafting…" : "Replying…");
               if (extractMode) assistantEl.showProgress("Extracting field updates…");
+              if (opts.reviewMode) assistantEl.showProgress("Reviewing draft for continuity and sense…");
+              if (opts.selectionRewrite) assistantEl.showProgress("Rewriting selection…");
             } else if (phase === "applying") {
               stopElapsed();
               setAiStatus("Checking response…");
@@ -1739,10 +3577,14 @@
             }
           }
           if (ev.event === "token") {
-            if (!extractMode) {
+            if (opts.reviewMode || opts.selectionRewrite) {
+              assistantEl.textContent += ev.text; // buffer; progress UI stays visible
+            } else if (!extractMode) {
               assistantEl.textContent += ev.text;
               $("chatLog").scrollTop = $("chatLog").scrollHeight;
-              if (opts.fillDraft) $("f_draft").value = (opts.appendDraft ? ($("f_draft").value || "") : "") + assistantEl.textContent;
+              if (opts.fillDraft && $("f_segment")) {
+                $("f_segment").value = (opts.appendDraft ? ($("f_segment").value || "") : "") + assistantEl.textContent;
+              }
             } else {
               assistantEl.textContent += ev.text; // keep raw for collapsed payload; UI stays on progress
             }
@@ -1776,29 +3618,105 @@
                 confirmation: "Couldn't update fields — open to inspect the response.",
                 raw: finalText,
               });
-            } else if (["chapter_draft", "chapter_continue", "chapter_revise"].includes(jobType)) {
+            } else if (jobType === "write_selection_rewrite") {
+              const raw = stripModelFences(ev.text || assistantEl.textContent || "");
+              const meta = state.selectionRewrite;
+              const ta = $("f_segment");
+              if (!meta || !ta || !raw) {
+                assistantEl.showExtract({
+                  confirmation: "Selection rewrite failed — nothing applied.",
+                  raw: ev.text || "",
+                });
+                setAiStatus("Rewrite failed");
+              } else if (raw.length > meta.selected.length * 8 + 800) {
+                assistantEl.showExtract({
+                  confirmation: "Rewrite looked like a full chapter — kept your original selection.",
+                  raw,
+                });
+                setAiStatus("Rewrite rejected (too long)");
+              } else {
+                const beforeProse = ta.value;
+                const next = beforeProse.slice(0, meta.start) + raw + beforeProse.slice(meta.end);
+                const afterHighlight = { start: meta.start, end: meta.start + raw.length };
+                state.rewriteUndo.push({
+                  prose: beforeProse,
+                  highlight: { start: meta.start, end: meta.end },
+                  afterHighlight,
+                });
+                state.rewriteRedo = [];
+                await applyDraftProse(next, {
+                  highlight: afterHighlight,
+                  status: "Rewritten passage stays yellow in the editor (even if you click away). Undo rewrite available.",
+                });
+                assistantEl.showExtract({
+                  confirmation: "Selection rewritten — yellow mark stays on that passage. Undo rewrite is available.",
+                  raw,
+                });
+                setAiStatus("Selection rewritten — yellow mark in editor");
+              }
+              state.selectionRewrite = null;
+              syncRewriteSelectionBtn();
+            } else if (jobType === "chapter_draft_review" || jobType === "write_segment_review") {
+              state.pendingProse = stripModelFences(ev.text || "");
+              await applyDraftProse(state.pendingProse, { mode: "replace" });
+              await refreshWorkingPreview();
+              renderBeatStrip();
+              assistantEl.showExtract({
+                confirmation: "Self-review complete — segment updated for continuity and sense.",
+                raw: state.pendingProse,
+              });
+              setAiStatus("Self-review complete");
+            } else if (jobType === "segment_summary") {
+              const summary = stripModelFences(ev.text || "").trim();
+              assistantEl.finalize();
+              if (summary && state.selectedBeatId) {
+                if ($("beatSummaryText")) $("beatSummaryText").value = summary;
+                await api(`/api/stories/${state.storyId}/chapters/${state.chapterId}/beats/${state.selectedBeatId}`, {
+                  method: "PUT",
+                  body: JSON.stringify({ summary }),
+                });
+                const beat = selectedBeat();
+                if (beat) beat.summary = summary;
+                fillBeatWritePane();
+                setSave("Saved");
+                setAiStatus("Beat summary saved");
+              } else {
+                setAiStatus("Summary empty");
+              }
+            } else if (jobType === "refresh_chapter_summary") {
+              assistantEl.finalize();
+              if (ev.parsed && ev.parsed.summary != null) {
+                // applied via applyPending when parsed present — already handled above
+              } else {
+                await loadOutline();
+              }
+              setAiStatus("Chapter summary refreshed");
+            } else if (jobType === "continuity_update") {
+              assistantEl.finalize();
+              if (ev.parsed) {
+                // applyPending already ran when parsed present
+              } else if (ev.rolling_notes_delta || (ev.parsed && ev.parsed.rolling_notes)) {
+                offerPendingNotesDelta(ev.rolling_notes_delta || ev.parsed.rolling_notes);
+              }
+              await loadContinuity();
+              setAiStatus("Continuity update ready");
+            } else if ([
+              "write_segment", "write_segment_continue", "write_segment_revise",
+            ].includes(jobType)) {
               state.pendingProse = ev.text || "";
               state.pendingJobType = jobType;
               assistantEl.finalize();
-              // Auto-apply prose to draft
-              const mode = jobType === "chapter_continue" ? "append" : "replace";
-              await api(`/api/stories/${state.storyId}/ai/apply-prose`, {
-                method: "POST",
-                body: JSON.stringify({
-                  chapter_id: state.chapterId,
-                  prose: state.pendingProse,
-                  mode,
-                }),
-              });
-              const draft = await api(`/api/stories/${state.storyId}/chapters/${state.chapterId}/draft`);
-              $("f_draft").value = draft.prose || "";
-              setMdFieldMode("draft", "preview");
-              setSave("Saved");
-              setAiStatus("Draft updated");
-              // Heuristic cutoff: very short vs headroom
+              const mode = jobType === "write_segment_continue" ? "append" : "replace";
+              await applyDraftProse(state.pendingProse, { mode });
+              await refreshWorkingPreview();
+              renderBeatStrip();
+              setAiStatus("Segment updated");
               if (ev.meter && ev.meter.headroom_warning) {
                 state.lastDoneWasCutoff = true;
                 $("continueBar").classList.remove("hidden");
+              }
+              if (state.draftSelfReview && !opts.skipSelfReview && jobType !== "write_segment_revise") {
+                state.pendingSelfReview = true;
               }
             } else {
               assistantEl.finalize();
@@ -1809,10 +3727,18 @@
           if (ev.event === "error") {
             stopElapsed();
             const code = ev.error_code || "error";
+            const detail = ev.detail || ev.text || "";
             if (code === "unreachable") {
               setAiStatus("Can't reach Ollama. Is it running on the PC?");
             } else if (code === "stopped") setAiStatus("Stopped.");
-            else setAiStatus(`Error: ${code}`);
+            else if (code === "no_think") {
+              setAiStatus("This model doesn't support thinking — turn off Model thinking in Settings, then Save.");
+            } else if (detail && detail !== code) {
+              setAiStatus(`Error: ${code} — ${detail}`);
+            } else setAiStatus(`Error: ${code}`);
+          }
+          if (ev.event === "status" && ev.phase === "connecting" && ev.detail) {
+            setAiStatus(ev.detail);
           }
         }
       }
@@ -1825,6 +3751,17 @@
       setBusy(false);
       state.abort = null;
       state.jobId = null;
+      syncRewriteSelectionBtn();
+      if (state.pendingSelfReview) {
+        state.pendingSelfReview = false;
+        setTimeout(() => {
+          runJob(
+            "write_segment_review",
+            "Review the current segment for prop/wardrobe continuity, physically coherent action, natural dialogue, and fidelity to this beat’s plan. Return the full corrected segment prose only.",
+            { silentUser: true, reviewMode: true, skipSelfReview: true },
+          );
+        }, 0);
+      }
     }
   }
 
@@ -1840,10 +3777,10 @@
     document.querySelectorAll("#moreMenu button[data-tab]").forEach((b) => {
       b.classList.toggle("on", b.dataset.tab === tab);
     });
-    $("moreMenu").classList.remove("open");
+    setMoreMenuOpen(false);
     const map = {
       intake: "tabIntake", cast: "tabCast", outline: "tabOutline",
-      manuscript: "tabManuscript", chapter: "tabChapter",
+      manuscript: "tabManuscript", fullstory: "tabFullStory", chapter: "tabChapter",
       continuity: "tabContinuity", ailog: "tabAilog", settings: "tabSettings",
     };
     Object.entries(map).forEach(([k, id]) => {
@@ -1853,6 +3790,7 @@
     if (tab === "cast") await loadCast();
     if (tab === "outline") await loadOutline();
     if (tab === "manuscript") await loadManuscript();
+    if (tab === "fullstory") await loadFullStory();
     if (tab === "chapter") await loadChapterWorkspace();
     if (tab === "continuity") await loadContinuity();
     if (tab === "ailog") await loadAiLog();
@@ -1863,13 +3801,20 @@
       $("split").classList.add("chat-off");
       setChatDrawer(false);
     }
+    syncMobileChrome();
+    persistSession();
   }
 
-  async function lockNow() {
-    if (!state.storyId) return;
-    try { await api(`/api/stories/${state.storyId}/lock`, { method: "POST" }); } catch {}
+  async function returnToList({ notifyServer = false, reason = "" } = {}) {
+    const storyId = state.storyId;
+    const token = state.token;
+    if (state.abort) {
+      try { state.abort.abort(); } catch (_) { /* ignore */ }
+    }
     state.token = null;
+    clearPersistedSession();
     stopPolling();
+    stopSessionHeartbeat();
     stopElapsed();
     $("idleModal").classList.add("hidden");
     $("idleModal").classList.remove("open");
@@ -1879,23 +3824,93 @@
     state.pendingNotesDelta = null;
     setNotesDeltaBar(null);
     stopTts();
+    setBusy(false);
+    if (notifyServer && storyId) {
+      try {
+        await api(`/api/stories/${storyId}/lock`, {
+          method: "POST",
+          headers: token ? { "X-Session-Token": token } : {},
+        });
+      } catch (_) { /* already locked / stale */ }
+    }
     show("viewList");
     await loadStories();
+    if (reason) {
+      const el = $("storyList");
+      if (el) {
+        const note = document.createElement("p");
+        note.className = "note";
+        note.style.marginTop = "0.75rem";
+        note.textContent = reason;
+        el.prepend(note);
+      }
+    }
+  }
+
+  /** Explicit Lock from the user — tell the server. */
+  async function lockNow() {
+    if (!state.storyId) return;
+    await returnToList({ notifyServer: true });
+  }
+
+  /**
+   * Session is gone on the server (restart, replaced by another unlock, or idle).
+   * Clear local UI only — do not POST /lock (that used to kill a newer unlock).
+   */
+  async function sessionLostLocally(reason) {
+    await returnToList({
+      notifyServer: false,
+      reason: reason || "Session ended — unlock again to continue. (Server restart, Lock, or another tab opened this story.)",
+    });
+  }
+
+  function stopSessionHeartbeat() {
+    if (state.heartbeatTimer) clearInterval(state.heartbeatTimer);
+    state.heartbeatTimer = null;
+  }
+
+  function startSessionHeartbeat() {
+    stopSessionHeartbeat();
+    state.heartbeatTimer = setInterval(() => {
+      if (!state.token || !state.storyId) return;
+      // Keep last_activity fresh during long AI streams / quiet reading.
+      api(`/api/stories/${state.storyId}/stay-unlocked`, { method: "POST" }).catch(() => {});
+    }, 60000);
   }
 
   function startPolling() {
     stopPolling();
+    startSessionHeartbeat();
     state.pollTimer = setInterval(async () => {
+      adoptPersistedToken();
       if (!state.token || !state.storyId) return;
       try {
         const s = await api(`/api/stories/${state.storyId}/session`);
-        if (!s.unlocked) { await lockNow(); return; }
+        if (!s.unlocked) {
+          // Another tab may have unlocked a newer token — adopt it before giving up.
+          adoptPersistedToken();
+          try {
+            const again = await api(`/api/stories/${state.storyId}/session`);
+            if (again.unlocked) return;
+          } catch (_) { /* fall through */ }
+          await sessionLostLocally();
+          return;
+        }
         if (s.needs_warning) {
           $("idleModal").classList.remove("hidden");
           $("idleModal").classList.add("open");
         }
       } catch (e) {
-        if (e.status === 401) await lockNow();
+        // Only treat real auth failure as lock. Network blips while switching
+        // apps must not bounce the writer to the list.
+        if (e.status === 401) {
+          adoptPersistedToken();
+          try {
+            const again = await api(`/api/stories/${state.storyId}/session`);
+            if (again.unlocked) return;
+          } catch (_) { /* fall through */ }
+          await sessionLostLocally();
+        }
       }
     }, 15000);
   }
@@ -1911,6 +3926,12 @@
     if ($("createNoPwWarn")) $("createNoPwWarn").classList.toggle("hidden", !noPw);
     if ($("createPw")) $("createPw").disabled = noPw;
     if ($("createPw2")) $("createPw2").disabled = noPw;
+    const lab = document.querySelector("label[for='createLabel']");
+    if (lab) {
+      lab.textContent = noPw
+        ? "List title (shown on the story list)"
+        : "Optional list label (encrypted)";
+    }
   }
 
   // Wire
@@ -1925,17 +3946,26 @@
     $("createNoPassword").onchange = syncCreatePasswordMode;
   }
   $("btnCreateCancel").onclick = () => show("viewList");
+  if ($("copyNoPassword")) $("copyNoPassword").onchange = syncCopyPasswordMode;
+  if ($("btnCopyCancel")) $("btnCopyCancel").onclick = () => closeCopyModal();
+  if ($("btnCopyGo")) $("btnCopyGo").onclick = () => runCopyFoundation();
+  if ($("copyModal")) {
+    $("copyModal").addEventListener("click", (e) => {
+      if (e.target === $("copyModal")) closeCopyModal();
+    });
+  }
   $("btnUnlockCancel").onclick = () => show("viewList");
   $("showInactive").onchange = () => loadStories();
 
   $("btnCreate").onclick = async () => {
     try {
       const passwordless = !!($("createNoPassword") && $("createNoPassword").checked);
+      const label = ($("createLabel") && $("createLabel").value || "").trim();
       const data = await api("/api/stories", {
         method: "POST",
         body: JSON.stringify(
           passwordless
-            ? { passwordless: true }
+            ? { passwordless: true, list_label: label || null }
             : {
                 password: $("createPw").value,
                 password_confirm: $("createPw2").value,
@@ -1943,8 +3973,6 @@
               },
         ),
       });
-      // Optional list label is stored after unlock via canon if provided
-      const label = ($("createLabel") && $("createLabel").value || "").trim();
       await enterStory(data.id, data.session_token);
       if (label) {
         try {
@@ -2024,71 +4052,280 @@
     }, 1000);
   });
 
-  document.querySelectorAll("[data-scene]").forEach((el) => {
-    el.addEventListener("input", scheduleSceneSave);
-    el.addEventListener("blur", saveScene);
-  });
-  $("f_draft").addEventListener("input", scheduleDraftSave);
-  $("f_draft").addEventListener("blur", saveDraft);
+  async function draftSelectedSegment() {
+    if (!state.selectedBeatId) {
+      setAiStatus("Select a beat first");
+      return;
+    }
+    const existing = ($("f_segment") && $("f_segment").value || "").trim();
+    if (existing && !confirm("Replace this beat’s current prose with a fresh AI draft?")) return;
+    await runJob("write_segment", "Write this beat’s segment from its plan. Fresh draft for this beat only.");
+  }
 
-  $("btnNextWrite").onclick = () => setStage("write");
+  function openContinueDirectionModal() {
+    if (!state.selectedBeatId) {
+      setAiStatus("Select a beat first");
+      return;
+    }
+    if ($("continueDirFeedback")) $("continueDirFeedback").value = "";
+    const beat = selectedBeat();
+    const notes = ((beat && beat.notes) || "").trim();
+    const notesWrap = $("continueDirNotesWrap");
+    const notesEl = $("continueDirNotes");
+    if (notesWrap && notesEl) {
+      if (notes) {
+        notesEl.textContent = notes;
+        notesWrap.classList.remove("hidden");
+      } else {
+        notesEl.textContent = "";
+        notesWrap.classList.add("hidden");
+      }
+    }
+    const modal = $("continueDirectionModal");
+    if (modal) {
+      modal.classList.remove("hidden");
+      modal.classList.add("open");
+    }
+    setTimeout(() => $("continueDirFeedback") && $("continueDirFeedback").focus(), 0);
+  }
+
+  function closeContinueDirectionModal() {
+    const modal = $("continueDirectionModal");
+    if (modal) {
+      modal.classList.add("hidden");
+      modal.classList.remove("open");
+    }
+  }
+
+  async function continueSelectedSegment() {
+    openContinueDirectionModal();
+  }
+
+  async function runContinueWithDirection() {
+    if (!state.selectedBeatId) {
+      setAiStatus("Select a beat first");
+      return;
+    }
+    const direction = ($("continueDirFeedback") && $("continueDirFeedback").value || "").trim();
+    closeContinueDirectionModal();
+    let message = "Continue this segment from where it left off. Do not restart.";
+    if (direction) {
+      message =
+        "Continue this segment from where it left off. Do not restart.\n\n" +
+        "Direction for this continuation:\n" + direction;
+    }
+    await runJob("write_segment_continue", message);
+  }
+
+  if ($("btnAddBeat")) $("btnAddBeat").onclick = () => addBeat();
+  if ($("btnBackPlan")) $("btnBackPlan").onclick = () => setStage("plan");
+  if ($("btnNextWrite")) $("btnNextWrite").onclick = () => setStage("write");
   document.querySelectorAll("#stageTabs button").forEach((b) => {
     b.onclick = () => setStage(b.dataset.stage);
   });
-  $("btnBackOutline").onclick = () => switchTab("outline");
-  $("btnBackManuscript").onclick = () => switchTab("manuscript");
-  $("btnCancelChapter").onclick = () => {
-    switchTab(state.chapterReturn === "manuscript" ? "manuscript" : "outline");
-  };
+  if ($("btnBackOutline")) $("btnBackOutline").onclick = () => leaveChapter();
+  if ($("btnBackManuscript")) $("btnBackManuscript").onclick = () => leaveChapter();
+  if ($("btnBackFullStory")) $("btnBackFullStory").onclick = () => leaveChapter();
+  if ($("btnCancelChapter")) $("btnCancelChapter").onclick = () => leaveChapter();
 
-  $("btnWriteDraft").onclick = () => {
-    runJob("chapter_draft", "Write the chapter draft from the scene card and beats.");
-  };
-  $("btnContinueDraft").onclick = () => {
-    runJob("chapter_continue", "Continue the draft from where it left off. Do not restart.");
-  };
+  if ($("btnWriteSegment")) $("btnWriteSegment").onclick = () => draftSelectedSegment();
+  if ($("btnWriteSegmentMobile")) $("btnWriteSegmentMobile").onclick = () => draftSelectedSegment();
+  if ($("btnContinueSegment")) $("btnContinueSegment").onclick = () => continueSelectedSegment();
+  if ($("btnContinueSegmentMobile")) $("btnContinueSegmentMobile").onclick = () => continueSelectedSegment();
+  if ($("btnContinueDirGo")) $("btnContinueDirGo").onclick = () => runContinueWithDirection();
+  if ($("btnContinueDirCancel")) $("btnContinueDirCancel").onclick = () => closeContinueDirectionModal();
+  if ($("continueDirectionModal")) {
+    $("continueDirectionModal").addEventListener("click", (e) => {
+      if (e.target === $("continueDirectionModal")) closeContinueDirectionModal();
+    });
+  }
+  if ($("btnRewriteSelection")) {
+    $("btnRewriteSelection").onclick = () => openRewriteSelectionModal();
+  }
+  if ($("btnRewriteSelCancel")) {
+    $("btnRewriteSelCancel").onclick = () => closeRewriteSelectionModal();
+  }
+  if ($("btnRewriteSelGo")) {
+    $("btnRewriteSelGo").onclick = () => runSelectionRewrite();
+  }
+  if ($("rewriteSelectionModal")) {
+    $("rewriteSelectionModal").addEventListener("click", (e) => {
+      if (e.target === $("rewriteSelectionModal")) closeRewriteSelectionModal();
+    });
+  }
+  ["btnUndoRewrite", "btnUndoRewrite2"].forEach((id) => {
+    if ($(id)) $(id).onclick = () => undoRewrite();
+  });
+  ["btnRedoRewrite", "btnRedoRewrite2"].forEach((id) => {
+    if ($(id)) $(id).onclick = () => redoRewrite();
+  });
+  syncRewriteSelectionBtn();
   $("btnContinue").onclick = () => {
     $("continueBar").classList.add("hidden");
-    runJob("chapter_continue", "Continue the draft from where it left off. Do not restart.");
+    continueSelectedSegment();
   };
 
-  $("btnPasteDraft").onclick = () => {
-    $("pasteProse").value = $("f_draft").value || "";
+  function openPasteSegment() {
+    $("pasteProse").value = ($("f_segment") && $("f_segment").value) || "";
     openModal("pasteModal");
-  };
+  }
+  if ($("btnPasteSegment")) $("btnPasteSegment").onclick = openPasteSegment;
+  if ($("btnPasteSegmentMobile")) $("btnPasteSegmentMobile").onclick = openPasteSegment;
+
+  if ($("beatSummaryText")) {
+    $("beatSummaryText").addEventListener("input", () => {
+      scheduleBeatSummarySave();
+      autogrow($("beatSummaryText"));
+    });
+    $("beatSummaryText").addEventListener("blur", saveBeatSummary);
+  }
+  if ($("btnSummarizeBeat")) {
+    $("btnSummarizeBeat").onclick = () => {
+      if (!state.selectedBeatId) {
+        setAiStatus("Select a beat first");
+        return;
+      }
+      const prose = ($("f_segment") && $("f_segment").value || "").trim();
+      if (!prose) {
+        setAiStatus("Draft the segment before summarizing");
+        return;
+      }
+      runJob("segment_summary", "Write a short segment summary of this beat’s prose for the next beat’s context pack.");
+    };
+  }
+
+  /* Mobile Write ··· menu */
+  if ($("btnWriteMore") && $("writeMoreMenu")) {
+    $("btnWriteMore").onclick = (e) => {
+      e.stopPropagation();
+      const open = $("writeMoreMenu").classList.toggle("open");
+      $("btnWriteMore").setAttribute("aria-expanded", open ? "true" : "false");
+    };
+    document.addEventListener("click", (e) => {
+      if (!e.target.closest(".m-write-menu-wrap")) {
+        $("writeMoreMenu").classList.remove("open");
+      }
+    });
+  }
+  const closeWriteMenu = () => $("writeMoreMenu")?.classList.remove("open");
+  if ($("btnReadDraftMenu")) {
+    $("btnReadDraftMenu").onclick = () => { closeWriteMenu(); $("btnReadDraft")?.click(); };
+  }
+  if ($("btnRewriteSelectionMenu")) {
+    $("btnRewriteSelectionMenu").onclick = () => { closeWriteMenu(); openRewriteSelectionModal(); };
+  }
+  if ($("btnContinueDraftMenu")) {
+    $("btnContinueDraftMenu").onclick = () => { closeWriteMenu(); continueSelectedSegment(); };
+  }
+  if ($("btnPreviewChapterMenu")) {
+    $("btnPreviewChapterMenu").onclick = () => {
+      closeWriteMenu();
+      const fold = $("workingChapterFold");
+      if (fold) fold.open = true;
+      refreshWorkingPreview();
+    };
+  }
+  if ($("btnVersionsMenu")) {
+    $("btnVersionsMenu").onclick = () => { closeWriteMenu(); $("btnVersions")?.click(); };
+  }
+  if ($("btnCancelChapterMenu")) {
+    $("btnCancelChapterMenu").onclick = () => { closeWriteMenu(); $("btnCancelChapter")?.click(); };
+  }
+  if ($("btnEditPlanMenu")) {
+    $("btnEditPlanMenu").onclick = () => { closeWriteMenu(); setStage("plan"); };
+  }
+  if ($("btnReadFullStory")) {
+    $("btnReadFullStory").onclick = async () => {
+      const body = $("fullStoryBody");
+      const text = (body && body.innerText || "").trim();
+      if (!text) {
+        setTtsBar({ text: "Nothing to read yet.", warn: true, showStop: false, showRetry: false });
+        return;
+      }
+      const data = await api(`/api/stories/${state.storyId}/manuscript`);
+      const first = (data.chapters || []).find((c) => !c.gap && c.id);
+      if (!first) {
+        setTtsBar({ text: "No official chapters to read.", warn: true, showStop: false, showRetry: false });
+        return;
+      }
+      speakChapter({
+        source: "official",
+        chapterId: first.id,
+        label: "full story (from Ch 1)",
+        fromHere: true,
+      });
+    };
+  }
+  if ($("btnReadFsSelection")) {
+    $("btnReadFsSelection").onclick = () => speakFromSelection();
+  }
+  if ($("btnReadMsSelection")) {
+    $("btnReadMsSelection").onclick = () => speakFromSelection();
+  }
   $("btnPasteCancel").onclick = () => closeModal("pasteModal");
   $("btnPasteSave").onclick = async () => {
-    $("f_draft").value = $("pasteProse").value;
-    await saveDraft();
-    setMdFieldMode("draft", "preview", { preferPreviewIfEmpty: true });
+    if ($("f_segment")) $("f_segment").value = $("pasteProse").value;
+    await saveSegmentProse();
     closeModal("pasteModal");
   };
 
-  wireMdField("beats");
-  wireMdField("draft");
-
-  $("btnSaveChapter").onclick = async () => {
-    await saveDraft();
-    $("saveChapterMsg").textContent = "Saving chapter + summary…";
+  async function saveChapterOfficial() {
+    await saveSegmentProse();
+    await saveBeatSummary();
+    const msg = (t) => {
+      if ($("saveChapterMsg")) $("saveChapterMsg").textContent = t;
+      if ($("saveChapterMsgMobile")) $("saveChapterMsgMobile").textContent = t;
+    };
+    msg("Saving chapter…");
     try {
       const res = await api(`/api/stories/${state.storyId}/chapters/${state.chapterId}/save`, {
         method: "POST",
       });
-      $("saveChapterMsg").textContent = "Saved to Manuscript";
-      if (res.rolling_notes_delta) {
-        offerPendingNotesDelta(res.rolling_notes_delta);
-        await switchTab("continuity");
-        setAiStatus("Saved to Manuscript — review suggested rolling-notes update below");
+      msg("Saved to Manuscript");
+      await switchTab("continuity");
+      if (res.continuity_proposal) {
+        // Continuity has no chat column — surface Apply on this page (not the hidden chat applyBar).
+        offerContinuityProposal(res.continuity_proposal);
+        await loadContinuity();
+      } else if (res.continuity_error) {
+        setAiStatus(
+          `Saved to Manuscript — Continuity AI failed (${res.continuity_error}). Edit notes by hand, or retry from AI log.`,
+        );
+        setNotesDeltaBar(
+          `Continuity AI error: ${res.continuity_error}\n\nChapter prose is saved in Manuscript. You can fill rolling notes / evolution by hand.`,
+          {
+            title: "Continuity update failed",
+            hint: "Dismiss and edit Continuity by hand, or Save Chapter again to retry.",
+            buttonLabel: "Dismiss",
+          },
+        );
+        // Reuse Apply button as dismiss when there is no pending proposal
+        state.pendingNotesDelta = null;
+        state.pendingParsed = null;
+        state.pendingJobType = null;
+      } else if (res.offer_continuity) {
+        setAiStatus("Saved to Manuscript — running Continuity update…");
+        runJob(
+          "continuity_update",
+          "Update rolling notes and character evolution from the chapter just saved. Return JSON ContinuityUpdate.",
+          { silentUser: true },
+        );
       } else {
-        await switchTab("manuscript");
+        setAiStatus(
+          "Saved to Manuscript — Continuity AI returned nothing. Edit notes by hand or Save Chapter again.",
+        );
       }
     } catch (e) {
-      $("saveChapterMsg").textContent = e.message || "Save failed";
+      msg(e.message || "Save failed");
     }
-  };
+  }
+  if ($("btnSaveChapter")) $("btnSaveChapter").onclick = saveChapterOfficial;
+  if ($("btnSaveChapterDesktop")) $("btnSaveChapterDesktop").onclick = saveChapterOfficial;
 
   $("btnVersions").onclick = async () => {
-    const data = await api(`/api/stories/${state.storyId}/chapters/${state.chapterId}/versions`);
+    const data = await api(
+      `/api/stories/${state.storyId}/chapters/${state.chapterId}/versions`,
+    );
     state.selectedVersion = null;
     $("btnRestoreVersion").disabled = true;
     $("versionPreview").textContent = "Select a version";
@@ -2101,7 +4338,9 @@
         state.selectedVersion = el.dataset.vid;
         $("versionList").querySelectorAll(".list-item").forEach((x) => x.classList.remove("active"));
         el.classList.add("active");
-        const ver = await api(`/api/stories/${state.storyId}/chapters/${state.chapterId}/versions/${el.dataset.vid}`);
+        const ver = await api(
+          `/api/stories/${state.storyId}/chapters/${state.chapterId}/versions/${el.dataset.vid}`,
+        );
         $("versionPreview").textContent = ver.prose || "";
         $("btnRestoreVersion").disabled = false;
       };
@@ -2111,13 +4350,14 @@
   $("btnCloseVersions").onclick = () => closeModal("versionsModal");
   $("btnRestoreVersion").onclick = async () => {
     if (!state.selectedVersion) return;
-    if (!confirm("Replace current draft with this version? Your current draft will be kept as a new version first.")) return;
-    await api(`/api/stories/${state.storyId}/chapters/${state.chapterId}/versions/${state.selectedVersion}/restore`, {
-      method: "POST",
-    });
-    const draft = await api(`/api/stories/${state.storyId}/chapters/${state.chapterId}/draft`);
-    $("f_draft").value = draft.prose || "";
-    setMdFieldMode("draft", "preview", { preferPreviewIfEmpty: true });
+    if (!confirm("Replace working chapter with this version? Current working prose will be checkpointed first.")) return;
+    await api(
+      `/api/stories/${state.storyId}/chapters/${state.chapterId}/versions/${state.selectedVersion}/restore`,
+      { method: "POST" },
+    );
+    await loadBeats();
+    fillBeatWritePane();
+    await refreshWorkingPreview();
     setSave("Saved");
     closeModal("versionsModal");
   };
@@ -2125,9 +4365,8 @@
   $("btnImport").onclick = () => {
     $("importTitle").value = "";
     $("importAfter").value = "";
-    $("importPov").value = "";
-    $("importPurpose").value = "";
-    $("importTurn").value = "";
+    if ($("importPurpose")) $("importPurpose").value = "";
+    if ($("importSummary")) $("importSummary").value = "";
     $("importProse").value = "";
     openModal("importModal");
   };
@@ -2140,23 +4379,33 @@
         title: $("importTitle").value || "Imported chapter",
         prose: $("importProse").value,
         after_sort: after === "" ? null : Number(after),
-        pov_name: $("importPov").value || null,
-        purpose: $("importPurpose").value || null,
-        turn: $("importTurn").value || null,
+        purpose: ($("importPurpose") && $("importPurpose").value) || null,
+        summary: ($("importSummary") && $("importSummary").value) || null,
       }),
     });
     closeModal("importModal");
-    const delta = res && res.summary && res.summary.rolling_notes_delta;
+    const delta = res && (res.rolling_notes_delta || (res.summary && res.summary.rolling_notes_delta));
     if (delta) offerPendingNotesDelta(delta);
     await loadManuscript();
   };
 
   if ($("btnApplyNotesDelta")) {
-    $("btnApplyNotesDelta").onclick = () => applyPendingNotesDelta();
+    $("btnApplyNotesDelta").onclick = () => {
+      // Error banner with no pending payload — treat Apply as dismiss
+      if (!state.pendingParsed && !state.pendingNotesDelta) {
+        setNotesDeltaBar(null);
+        return;
+      }
+      applyPendingNotesDelta();
+    };
   }
   if ($("btnDismissNotesDelta")) {
     $("btnDismissNotesDelta").onclick = () => {
       state.pendingNotesDelta = null;
+      if (state.pendingJobType === "continuity_update") {
+        state.pendingParsed = null;
+        state.pendingJobType = null;
+      }
       setNotesDeltaBar(null);
     };
   }
@@ -2176,16 +4425,47 @@
     if (state.tab === "chapter") job = chapterExtractJob();
     if (!job) {
       if (state.tab === "chapter" && state.stage === "write") {
+        if (!state.selectedBeatId) {
+          setAiStatus("Select a beat first");
+          return;
+        }
         runJob(
-          "chapter_revise",
-          $("chatInput").value.trim() || "Apply the latest revision feedback to the full draft.",
+          "write_segment_revise",
+          $("chatInput").value.trim() || "Apply the latest revision feedback to this segment only.",
         );
         return;
       }
       return;
     }
-    const msg = $("chatInput").value.trim()
-      || "Extract field updates as JSON from our conversation and the current pack.";
+    let msg = $("chatInput").value.trim();
+    if (!msg) {
+      if (state.tab === "outline") {
+        msg =
+          "Extract the FULL ordered chapter list from our Outline conversation as OutlinePatch JSON. " +
+          "Include EVERY chapter we settled on (all of them), each with op \"insert\", title, purpose, and summary. " +
+          "Do not return only the last one or two — return the complete list.";
+      } else if (state.tab === "cast") {
+        msg =
+          "Extract CastPatch JSON as a DELTA only. " +
+          "Include ONLY new or changed people from our latest cast chat — usually one op \"insert\" for a newly introduced person. " +
+          "Do NOT re-list the whole existing cast. " +
+          "One characters[] object per person (name, nicknames, role, personality, relationships).";
+      } else if (state.tab === "chapter" && state.stage === "plan") {
+        msg =
+          "Extract BeatPlan JSON for THIS chapter from chapter_setup in the pack " +
+          "(primary fuel) plus our Plan beats conversation. " +
+          "Include EVERY beat in the final ordered list. " +
+          "For EXISTING beats from the pack, include their beat_id and keep them — " +
+          "NEVER drop a beat that already has segment writing. " +
+          "For NEW beats only, omit beat_id. " +
+          "For each beat: short label + a RICH brief folding details from chapter_setup and chat " +
+          "(who/where/doing, props, emotional turns, constraints, must-include moments). " +
+          "Do NOT collapse a detailed beat into one vague sentence. " +
+          "notes only for Keep-going reminders (omit if none). Draft uses only label+brief.";
+      } else {
+        msg = "Extract field updates as JSON from our conversation and the current pack.";
+      }
+    }
     $("chatInput").value = "";
     runJob(job, msg);
   };
@@ -2208,22 +4488,119 @@
     const q = scope === "chapter" && state.chapterId
       ? `?chapter_id=${encodeURIComponent(state.chapterId)}`
       : "";
-    await api(`/api/stories/${state.storyId}/chat/${scope}${q}`, { method: "DELETE" });
+    // Prevent Cast/Outline handoff from immediately re-pasting prior threads.
+    state.skipHandoffScopes[scope] = true;
     state.pendingParsed = null;
+    state.pendingJobType = null;
     $("applyBar").classList.add("hidden");
     $("continueBar").classList.add("hidden");
-    setAiStatus("Chat cleared");
-    await loadChat();
+    if ($("chatLog")) {
+      $("chatLog").innerHTML =
+        `<p class="note">No messages yet. Describe what you want — then use Apply below.</p>`;
+    }
+    setAiStatus("Clearing chat…");
+    try {
+      await api(`/api/stories/${state.storyId}/chat/${scope}${q}`, { method: "DELETE" });
+      setAiStatus("Chat cleared");
+      await loadChat();
+    } catch (e) {
+      setAiStatus(e.message || "Couldn’t clear chat");
+    }
   };
 
   $("btnChatExpand").onclick = () => setChatDrawer(!state.chatDrawerOpen);
   $("chatScrim").onclick = () => setChatDrawer(false);
+  if ($("btnChatDone")) $("btnChatDone").onclick = () => setChatDrawer(false);
+  if ($("mChatChip")) $("mChatChip").onclick = () => setChatDrawer(true);
 
+  if ($("btnClearChatMobile")) {
+    $("btnClearChatMobile").onclick = () => {
+      if ($("btnClearChat")) $("btnClearChat").click();
+    };
+  }
+
+  /* Chat sheet drag (phone) */
+  (function bindChatSheetDrag() {
+    const grab = $("chatGrab");
+    if (!grab) return;
+    let dragging = false;
+    let startY = 0;
+    let startH = 0;
+    grab.addEventListener("pointerdown", (e) => {
+      if (!isMobileShell() || !state.chatDrawerOpen) return;
+      if (e.target.closest("button")) return;
+      dragging = true;
+      startY = e.clientY;
+      startH = $("chatDock").getBoundingClientRect().height;
+      try { grab.setPointerCapture(e.pointerId); } catch (_) {}
+      e.preventDefault();
+    });
+    grab.addEventListener("pointermove", (e) => {
+      if (!dragging) return;
+      applyChatSheetHeight(startH + (startY - e.clientY));
+    });
+    const end = (e) => {
+      if (!dragging) return;
+      dragging = false;
+      // Persist final height so the next open uses the same sheet size.
+      const h = $("chatDock") && $("chatDock").getBoundingClientRect().height;
+      if (h) applyChatSheetHeight(h);
+      try { if (e && e.pointerId != null) grab.releasePointerCapture(e.pointerId); } catch (_) {}
+    };
+    grab.addEventListener("pointerup", end);
+    grab.addEventListener("pointercancel", end);
+  })();
+
+  function setMoreMenuOpen(open) {
+    const menu = $("moreMenu");
+    if (!menu) return;
+    menu.classList.toggle("open", !!open);
+    document.body.classList.toggle("m-more-open", !!open);
+    if ($("mBtnMore")) $("mBtnMore").classList.toggle("on", !!open);
+  }
   $("btnMore").onclick = (e) => {
     e.stopPropagation();
-    $("moreMenu").classList.toggle("open");
+    setMoreMenuOpen(!$("moreMenu").classList.contains("open"));
   };
-  document.addEventListener("click", () => $("moreMenu").classList.remove("open"));
+  if ($("mBtnMore")) {
+    $("mBtnMore").onclick = (e) => {
+      e.stopPropagation();
+      setMoreMenuOpen(!$("moreMenu").classList.contains("open"));
+    };
+  }
+  if ($("btnLockMore")) $("btnLockMore").onclick = (e) => {
+    e.stopPropagation();
+    setMoreMenuOpen(false);
+    lockNow();
+  };
+  document.addEventListener("click", (e) => {
+    if (!e.target.closest("#moreMenu") && !e.target.closest("#mBtnMore") && !e.target.closest("#btnMore")) {
+      setMoreMenuOpen(false);
+    }
+    if (!e.target.closest(".ms-more-wrap")) {
+      document.querySelectorAll(".ms-more-menu.open").forEach((m) => m.classList.remove("open"));
+    }
+  });
+
+  document.querySelectorAll("#mTabbar button[data-tab]").forEach((b) => {
+    b.onclick = () => switchTab(b.dataset.tab);
+  });
+  document.querySelectorAll("[data-read-mode]").forEach((b) => {
+    b.onclick = () => switchTab(b.dataset.readMode);
+  });
+
+  // Clicks on "Read from selection" clear the native selection — stash while it exists.
+  document.addEventListener("selectionchange", () => {
+    rememberReadAloudSelection();
+  });
+  document.addEventListener("mouseup", () => {
+    rememberReadAloudSelection();
+  });
+
+  window.addEventListener("resize", () => {
+    if (state.chatDrawerOpen) setChatDrawer(state.chatDrawerOpen);
+    syncMobileChrome();
+  });
 
   $("btnUndo").onclick = async () => {
     try {
@@ -2246,7 +4623,26 @@
     $("applyBar").classList.add("hidden");
   };
 
+  if ($("s_idle_enabled")) {
+    $("s_idle_enabled").onchange = syncIdleSettingsUi;
+  }
+
+  function onThemeChange(e) {
+    applyTheme(e.target.value);
+  }
+  if ($("s_ui_theme")) $("s_ui_theme").onchange = onThemeChange;
+  if ($("s_ui_theme_locked")) $("s_ui_theme_locked").onchange = onThemeChange;
+  try {
+    window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
+      if (getThemePref() === "system") applyTheme("system");
+    });
+  } catch (_) { /* older browsers */ }
+  syncThemeControls();
+  applyTheme(getThemePref());
+
   $("btnSaveSettings").onclick = async () => {
+    const minutesRaw = $("s_idle_minutes") ? Number($("s_idle_minutes").value) : 30;
+    const minutes = Number.isFinite(minutesRaw) ? Math.max(1, Math.min(1440, Math.round(minutesRaw))) : 30;
     await api("/api/settings", {
       method: "PUT",
       body: JSON.stringify({
@@ -2254,13 +4650,22 @@
         ollama_model: $("s_ollama_model").value,
         tts_base_url: $("s_tts_url") ? $("s_tts_url").value : undefined,
         ollama_think: $("s_ollama_think").checked,
+        idle_lock_enabled: $("s_idle_enabled") ? $("s_idle_enabled").checked : true,
+        idle_lock_minutes: minutes,
+        draft_self_review: $("s_draft_self_review") ? $("s_draft_self_review").checked : false,
       }),
     });
+    if ($("s_idle_minutes")) $("s_idle_minutes").value = String(minutes);
+    state.draftSelfReview = $("s_draft_self_review") ? $("s_draft_self_review").checked : false;
     $("settingsMsg").textContent = "Saved";
   };
+  if ($("btnRefreshModels")) {
+    $("btnRefreshModels").onclick = () => refreshOllamaModels();
+  }
   $("btnPingOllama").onclick = async () => {
     const r = await api("/api/health/ollama");
     $("settingsMsg").textContent = r.ok ? "Ollama reachable" : "Unreachable";
+    if (r.ok) await refreshOllamaModels({ quiet: true });
   };
   if ($("btnPingTts")) {
     $("btnPingTts").onclick = async () => {
@@ -2275,50 +4680,61 @@
   if ($("btnReadDraft")) {
     $("btnReadDraft").onclick = async () => {
       if (!state.chapterId) return;
-      const draft = ($("f_draft") && $("f_draft").value || "").trim();
-      if (!draft) {
-        setTtsBar({ text: "Draft is empty.", warn: true, showStop: false, showRetry: false });
+      if (!state.selectedBeatId) {
+        setTtsBar({ text: "Select a beat first.", warn: true, showStop: false, showRetry: false });
         return;
       }
-      await saveDraft();
-      speakChapter({ source: "draft", chapterId: state.chapterId, label: "draft" });
+      const ta = $("f_segment");
+      const draft = (ta && ta.value || "").trim();
+      if (!draft) {
+        setTtsBar({ text: "Segment is empty.", warn: true, showStop: false, showRetry: false });
+        return;
+      }
+      await saveSegmentProse();
+      const beat = selectedBeat();
+      const beatLabel = beat && beat.label
+        ? `segment: ${beat.label}`
+        : "this segment";
+      // Cursor / selection in the segment editor → start from there.
+      const start = ta && document.activeElement === ta
+        ? (ta.selectionStart ?? 0)
+        : 0;
+      const fromCursor = start > 0 ? (ta.value.slice(start).trim()) : "";
+      speakChapter({
+        source: "draft",
+        chapterId: state.chapterId,
+        beatId: state.selectedBeatId,
+        label: fromCursor
+          ? `${beatLabel} (from cursor)`
+          : beatLabel,
+        fromHere: false,
+        textOverride: fromCursor || draft,
+      });
     };
   }
   if ($("btnTtsStop")) $("btnTtsStop").onclick = () => stopTts();
+  if ($("btnTtsPause")) $("btnTtsPause").onclick = () => toggleTtsPause();
+  if ($("btnTtsBack")) $("btnTtsBack").onclick = () => ttsSkipBack(15);
+  if ($("btnTtsRestart")) $("btnTtsRestart").onclick = () => ttsRestart();
   if ($("btnTtsRetry")) {
     $("btnTtsRetry").onclick = () => {
       const last = state.tts.lastRequest;
       if (last) speakChapter(last);
     };
   }
-  if ($("btnExportMd")) {
-    $("btnExportMd").onclick = async () => {
-      if (!confirm(
-        "Export downloads your official manuscript as plaintext Markdown on this device. Continue?",
-      )) return;
-      try {
-        const res = await fetch(`/api/stories/${state.storyId}/export.md`, {
-          headers: { "X-Session-Token": state.token },
-        });
-        if (!res.ok) throw new Error(`Export failed (${res.status})`);
-        const blob = await res.blob();
-        const cd = res.headers.get("Content-Disposition") || "";
-        const m = /filename="([^"]+)"/.exec(cd);
-        const name = (m && m[1]) || "story.md";
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = name;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        URL.revokeObjectURL(url);
-        setAiStatus("Exported Markdown");
-      } catch (e) {
-        alert(e.message || "Export failed");
-      }
-    };
+  if ($("btnExportMd")) $("btnExportMd").onclick = () => openExportModal();
+  if ($("btnExportMdFull")) $("btnExportMdFull").onclick = () => openExportModal();
+  if ($("btnExportCancel")) $("btnExportCancel").onclick = () => closeExportModal();
+  if ($("exportModal")) {
+    $("exportModal").addEventListener("click", (e) => {
+      if (e.target === $("exportModal")) closeExportModal();
+    });
   }
+  ["btnExportTxt", "btnExportPdf", "btnExportMdChoice"].forEach((id) => {
+    const btn = $(id);
+    if (!btn) return;
+    btn.onclick = () => exportManuscript(btn.getAttribute("data-export") || "md");
+  });
 
   document.querySelectorAll("#navTabs .nav-link[data-tab]").forEach((b) => {
     b.onclick = () => switchTab(b.dataset.tab);
@@ -2335,9 +4751,12 @@
       show("viewCreate"); // placeholder path — open create cancel then load settings via API on list chrome
       try {
         const s = await api("/api/settings");
+        const idle = s.idle_lock_enabled === false
+          ? "Idle auto-lock: off"
+          : `Idle auto-lock: ${s.idle_lock_minutes} min`;
         alert(
           `Ollama: ${s.ollama_base_url || "(unset)"}\nModel: ${s.ollama_model || "(unset)"}\n` +
-          `Idle lock: ${s.idle_lock_minutes} min\n\nUnlock a story to edit connection settings.`,
+          `${idle}\n\nUnlock a story to edit connection settings.`,
         );
       } catch (e) {
         alert(e.message || "Could not load settings");
@@ -2352,27 +4771,6 @@
     });
     el.addEventListener("blur", saveCanonFields);
   });
-
-  if ($("btnToggleCanonOpt")) {
-    $("btnToggleCanonOpt").onclick = () => {
-      const panel = $("opt-canon");
-      if (!panel) return;
-      const open = !panel.classList.contains("open");
-      panel.classList.toggle("open", open);
-      $("btnToggleCanonOpt").textContent = open ? "Hide optional" : "Show optional";
-    };
-  }
-  if ($("btnToggleOutlineOpt")) {
-    $("btnToggleOutlineOpt").onclick = () => {
-      state.outlineOptOpen = !state.outlineOptOpen;
-      document.querySelectorAll("[data-opt-outline]").forEach((p) => {
-        p.classList.toggle("open", state.outlineOptOpen);
-      });
-      $("btnToggleOutlineOpt").textContent = state.outlineOptOpen
-        ? "Hide optional fields on cards"
-        : "Show optional fields on cards";
-    };
-  }
 
   document.addEventListener("click", (e) => {
     const helpBtn = e.target.closest(".help-btn");
@@ -2424,9 +4822,69 @@
 
   autogrowAll(document);
 
+  document.addEventListener("visibilitychange", async () => {
+    if (document.visibilityState === "hidden") {
+      persistSession();
+      return;
+    }
+    adoptPersistedToken();
+    if (state.token && state.storyId) {
+      try {
+        const s = await api(`/api/stories/${state.storyId}/session`);
+        if (!s.unlocked) {
+          adoptPersistedToken();
+          const again = await api(`/api/stories/${state.storyId}/session`).catch(() => null);
+          if (!again || !again.unlocked) {
+            await sessionLostLocally();
+            return;
+          }
+        }
+        await api(`/api/stories/${state.storyId}/stay-unlocked`, { method: "POST" });
+      } catch (e) {
+        if (e.status === 401) await sessionLostLocally();
+      }
+      return;
+    }
+    if (!state.token && readPersistedSession()) {
+      const ok = await tryResumeSession();
+      if (!ok) {
+        await loadStories().catch(() => {});
+      }
+    }
+  });
+
+  window.addEventListener("pagehide", () => persistSession());
+
+  // Other tabs: share unlock token; if they Lock, leave this tab too.
+  window.addEventListener("storage", (e) => {
+    if (e.key !== SESSION_KEY) return;
+    if (!e.newValue) {
+      if (state.token) {
+        sessionLostLocally("Locked in another tab.");
+      }
+      return;
+    }
+    try {
+      const saved = JSON.parse(e.newValue);
+      if (!saved || !saved.token || !saved.storyId) return;
+      const wasInStory = !!state.token;
+      state.storyId = saved.storyId;
+      state.token = saved.token;
+      if (!wasInStory) {
+        tryResumeSession().catch(() => {});
+      }
+    } catch (_) { /* ignore */ }
+  });
+
   setLockUi(false);
   show("viewList");
-  loadStories().catch((e) => {
-    $("storyList").innerHTML = `<p class="error-text">Could not load stories: ${esc(e.message)}</p>`;
-  });
+  if (isMobileShell()) restoreChatSheetHeight();
+  (async () => {
+    try {
+      if (await tryResumeSession()) return;
+    } catch (_) { /* fall through to list */ }
+    loadStories().catch((e) => {
+      $("storyList").innerHTML = `<p class="error-text">Could not load stories: ${esc(e.message)}</p>`;
+    });
+  })();
 })();

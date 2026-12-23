@@ -54,52 +54,47 @@ class CreateStoryBody(BaseModel):
     password: Optional[str] = None
     password_confirm: Optional[str] = None
     passwordless: bool = False
+    list_label: Optional[str] = None
 
 
 class UnlockBody(BaseModel):
     password: Optional[str] = None
 
 
+class CopyStoryBody(BaseModel):
+    """Duplicate foundation into a new vault; optional prose extras via flags."""
+
+    password: Optional[str] = None
+    password_confirm: Optional[str] = None
+    passwordless: bool = False
+    source_password: Optional[str] = None
+    include_continuity_notes: bool = True
+    include_drafts: bool = False
+    include_official: bool = False
+    include_versions: bool = False
+
+
 class CanonPatch(BaseModel):
     working_title: Optional[str] = None
     list_label: Optional[str] = None
     logline: Optional[str] = None
-    genre: Optional[str] = None
     tone: Optional[str] = None
-    pov: Optional[str] = None
-    tense: Optional[str] = None
     rating: Optional[str] = None
-    setting: Optional[str] = None
-    must_haves: Optional[str] = None
-    hard_nos: Optional[str] = None
-    themes: Optional[str] = None
-    ending_intention: Optional[str] = None
-    comps: Optional[str] = None
-    style_notes: Optional[str] = None
-    style_rules: Optional[str] = None
 
 
 class CharacterPatch(BaseModel):
     name: Optional[str] = None
+    nicknames: Optional[str] = None
     role: Optional[str] = None
-    goal: Optional[str] = None
-    pressure: Optional[str] = None
-    voice: Optional[str] = None
-    pov_eligible: Optional[bool] = None
-    whos_who: Optional[str] = None
-    appearance: Optional[str] = None
-    secret: Optional[str] = None
-    arc: Optional[str] = None
+    personality: Optional[str] = None
     relationships: Optional[str] = None
 
 
 class ChapterPatch(BaseModel):
     title: Optional[str] = None
-    pov_name: Optional[str] = None
     purpose: Optional[str] = None
-    turn: Optional[str] = None
-    hook: Optional[str] = None
-    subplot_tags: Optional[str] = None
+    summary: Optional[str] = None
+    setup: Optional[str] = None
 
 
 class ReorderBody(BaseModel):
@@ -118,6 +113,7 @@ class ChatJobBody(BaseModel):
     job_type: str = "intake_chat"
     chapter_id: Optional[str] = None
     character_id: Optional[str] = None
+    beat_id: Optional[str] = None
 
 
 class ApplyBody(BaseModel):
@@ -125,29 +121,42 @@ class ApplyBody(BaseModel):
     parsed: dict[str, Any]
     chapter_id: Optional[str] = None
     character_id: Optional[str] = None
+    beat_id: Optional[str] = None
 
 
 class ProseApplyBody(BaseModel):
     chapter_id: str
+    beat_id: str
     prose: str
     mode: str = "replace"  # replace | append
 
 
-class ScenePatch(BaseModel):
-    place: Optional[str] = None
-    goal: Optional[str] = None
-    obstacle: Optional[str] = None
-    pov: Optional[str] = None
-    time: Optional[str] = None
-    beats: Optional[str] = None
+class BeatPatch(BaseModel):
+    label: Optional[str] = None
+    brief: Optional[str] = None
+    notes: Optional[str] = None
+    prose: Optional[str] = None
+    summary: Optional[str] = None
 
 
-class DraftBody(BaseModel):
-    prose: str
+class BeatCreateBody(BaseModel):
+    label: Optional[str] = None
+    brief: Optional[str] = None
+    notes: Optional[str] = None
+    prose: Optional[str] = None
+    summary: Optional[str] = None
+    after_beat_id: Optional[str] = None
 
 
 class NotesBody(BaseModel):
     rolling_notes: str
+
+
+class EvolutionBody(BaseModel):
+    as_of_chapter_id: Optional[str] = None
+    as_of_sort_order: Optional[int] = None
+    as_of_title: Optional[str] = None
+    characters: dict[str, str] = Field(default_factory=dict)
 
 
 class SummaryBody(BaseModel):
@@ -159,21 +168,32 @@ class SettingsBody(BaseModel):
     ollama_model: Optional[str] = None
     tts_base_url: Optional[str] = None
     ollama_think: Optional[bool] = None
+    idle_lock_enabled: Optional[bool] = None
+    idle_lock_minutes: Optional[int] = None
+    draft_self_review: Optional[bool] = None
 
 
 class ImportChapterBody(BaseModel):
     title: str
     prose: str
     after_sort: Optional[int] = None
-    pov_name: Optional[str] = None
     purpose: Optional[str] = None
-    turn: Optional[str] = None
+    summary: Optional[str] = None
+
+
+# Soft cap for client-chunked TTS snippets (browser SourceBuffer stays healthy).
+TTS_TEXT_MAX_CHARS = 12_000
 
 
 class TtsSpeechBody(BaseModel):
     source: Literal["draft", "official"] = "official"
     chapter_id: str
+    beat_id: Optional[str] = None
     voice: Optional[str] = None
+    # Full Story: read this chapter and all later Saved chapters (official only).
+    from_here: bool = False
+    # Optional explicit snippet (client chunks long chapters / "from selection").
+    text: Optional[str] = None
 
 
 # --- Stories ---
@@ -193,6 +213,7 @@ def create_story(body: CreateStoryBody) -> dict[str, Any]:
             body.password,
             body.password_confirm,
             passwordless=bool(body.passwordless),
+            list_label=body.list_label,
         )
     except (ValidationError, AuthError, NotFoundError) as exc:
         raise _http(exc) from exc
@@ -202,12 +223,37 @@ def create_story(body: CreateStoryBody) -> dict[str, Any]:
 def unlock_story(story_id: str, body: UnlockBody) -> dict[str, Any]:
     try:
         session = story_service.unlock(story_id, body.password)
+        until = session.seconds_until_lock
         return {
             "id": story_id,
             "session_token": session.token,
             "unlocked": True,
-            "seconds_until_lock": int(session.seconds_until_lock),
+            "seconds_until_lock": None if until == float("inf") else int(until),
         }
+    except (ValidationError, AuthError, NotFoundError) as exc:
+        raise _http(exc) from exc
+
+
+@router.post("/stories/{story_id}/copy", status_code=201)
+def copy_story(
+    story_id: str,
+    body: CopyStoryBody,
+    x_session_token: Optional[str] = Header(None, alias=SESSION_HEADER),
+) -> dict[str, Any]:
+    """Copy Intake/Cast/Outline (+ scenes) into a new encrypted story vault."""
+    try:
+        return story_service.copy_foundation(
+            story_id,
+            password=body.password,
+            password_confirm=body.password_confirm,
+            passwordless=bool(body.passwordless),
+            source_password=body.source_password,
+            session_token=_token(x_session_token),
+            include_continuity_notes=bool(body.include_continuity_notes),
+            include_drafts=bool(body.include_drafts),
+            include_official=bool(body.include_official),
+            include_versions=bool(body.include_versions),
+        )
     except (ValidationError, AuthError, NotFoundError) as exc:
         raise _http(exc) from exc
 
@@ -262,9 +308,10 @@ def touch_session(
 ) -> dict[str, Any]:
     try:
         session = story_service.require_session(story_id, _token(x_session_token))
+        until = session.seconds_until_lock
         return {
             "unlocked": True,
-            "seconds_until_lock": int(session.seconds_until_lock),
+            "seconds_until_lock": None if until == float("inf") else int(until),
             "needs_warning": session.needs_warning,
         }
     except AuthError as exc:
@@ -304,6 +351,7 @@ def put_canon(
         session = story_service.require_session(story_id, _token(x_session_token))
         patch = body.model_dump(exclude_unset=True)
         result = session.db.update_canon(patch)
+        story_service.sync_passwordless_list_label(story_id, result)
         ops_log(event="canon", msg="canon_saved", story_id=story_id, ok=True)
         return result
     except AuthError as exc:
@@ -453,6 +501,13 @@ def delete_chapter(
         if not ok:
             raise HTTPException(status_code=404, detail="chapter not found")
         return {"id": chapter_id, "deleted": True}
+    except ValueError as exc:
+        if str(exc) == "chapter_has_writing":
+            raise HTTPException(
+                status_code=409,
+                detail="Cannot delete a chapter that has writing begun (segment prose or Saved manuscript).",
+            ) from exc
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except AuthError as exc:
         raise _http(exc) from exc
 
@@ -565,6 +620,7 @@ def ai_meter_preview(
     job_type: str = Query("intake_chat"),
     chapter_id: Optional[str] = None,
     character_id: Optional[str] = None,
+    beat_id: Optional[str] = None,
     x_session_token: Optional[str] = Header(None, alias=SESSION_HEADER),
 ) -> dict[str, Any]:
     """Compile the current pack for this scope and return the context meter (no Ollama call)."""
@@ -583,6 +639,7 @@ def ai_meter_preview(
             scope=scope,
             chapter_id=chapter_id,
             character_id=character_id,
+            beat_id=beat_id,
         )
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"compile_failed: {exc}") from exc
@@ -616,6 +673,7 @@ async def ai_chat_stream(
             story_id=story_id,
             chapter_id=body.chapter_id,
             character_id=body.character_id,
+            beat_id=body.beat_id,
             job_id=job_id,
         ):
             # Forward each Ollama token/status immediately (no full-buffer)
@@ -661,7 +719,15 @@ def ai_apply(
             parsed=body.parsed,
             character_id=body.character_id,
             chapter_id=body.chapter_id,
+            beat_id=body.beat_id,
         )
+        if body.job_type == "intake_extract":
+            try:
+                story_service.sync_passwordless_list_label(
+                    story_id, session.db.get_canon()
+                )
+            except Exception:
+                pass
         return {"ok": True, "undo_available": True, **result}
     except AuthError as exc:
         raise _http(exc) from exc
@@ -677,19 +743,21 @@ def ai_apply_prose(
 ) -> dict[str, Any]:
     try:
         session = story_service.require_session(story_id, _token(x_session_token))
-        # Checkpoint non-empty draft before AI overwrite (replace mode)
         if body.mode == "replace":
-            chapter_svc.checkpoint_draft_if_nonempty(session.db, body.chapter_id)
+            chapter_svc.checkpoint_working_if_nonempty(session.db, body.chapter_id)
         result = apply_prose_to_draft(
             session.db,
             story_id=story_id,
             chapter_id=body.chapter_id,
+            beat_id=body.beat_id,
             prose=body.prose,
             mode=body.mode,
         )
         return {"ok": True, "undo_available": True, "result": result}
     except AuthError as exc:
         raise _http(exc) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post("/stories/{story_id}/ai/undo")
@@ -733,67 +801,117 @@ def ai_log(
         raise _http(exc) from exc
 
 
-# --- Scene / draft / continuity ---
+# --- Beats / working chapter / continuity ---
 
 
-@router.get("/stories/{story_id}/chapters/{chapter_id}/scene")
-def get_scene(
+@router.get("/stories/{story_id}/chapters/{chapter_id}/beats")
+def list_beats(
     story_id: str,
     chapter_id: str,
     x_session_token: Optional[str] = Header(None, alias=SESSION_HEADER),
 ) -> dict[str, Any]:
     try:
         session = story_service.require_session(story_id, _token(x_session_token))
-        scene = session.db.get_scene(chapter_id)
-        if scene is None:
-            raise HTTPException(status_code=404, detail="scene not found")
-        return scene
+        if session.db.get_chapter(chapter_id) is None:
+            raise HTTPException(status_code=404, detail="chapter not found")
+        return {"beats": session.db.list_beats(chapter_id)}
     except AuthError as exc:
         raise _http(exc) from exc
 
 
-@router.put("/stories/{story_id}/chapters/{chapter_id}/scene")
-def put_scene(
+@router.post("/stories/{story_id}/chapters/{chapter_id}/beats", status_code=201)
+def create_beat(
     story_id: str,
     chapter_id: str,
-    body: ScenePatch,
+    body: BeatCreateBody,
     x_session_token: Optional[str] = Header(None, alias=SESSION_HEADER),
 ) -> dict[str, Any]:
     try:
         session = story_service.require_session(story_id, _token(x_session_token))
-        result = session.db.update_scene(
-            chapter_id, body.model_dump(exclude_unset=True)
+        after_sort = None
+        if body.after_beat_id:
+            prev = session.db.get_beat(body.after_beat_id)
+            if prev and prev.get("chapter_id") == chapter_id:
+                after_sort = prev["sort_order"]
+        return session.db.create_beat(
+            chapter_id,
+            body.model_dump(exclude_unset=True, exclude={"after_beat_id"}),
+            after_sort=after_sort,
         )
-        if result is None:
-            raise HTTPException(status_code=404, detail="scene not found")
-        return result
+    except AuthError as exc:
+        raise _http(exc) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.put("/stories/{story_id}/chapters/{chapter_id}/beats/{beat_id}")
+def put_beat(
+    story_id: str,
+    chapter_id: str,
+    beat_id: str,
+    body: BeatPatch,
+    x_session_token: Optional[str] = Header(None, alias=SESSION_HEADER),
+) -> dict[str, Any]:
+    try:
+        session = story_service.require_session(story_id, _token(x_session_token))
+        beat = session.db.get_beat(beat_id)
+        if beat is None or beat.get("chapter_id") != chapter_id:
+            raise HTTPException(status_code=404, detail="beat not found")
+        result = session.db.update_beat(beat_id, body.model_dump(exclude_unset=True))
+        return result  # type: ignore[return-value]
     except AuthError as exc:
         raise _http(exc) from exc
 
 
-@router.get("/stories/{story_id}/chapters/{chapter_id}/draft")
-def get_draft(
+@router.delete("/stories/{story_id}/chapters/{chapter_id}/beats/{beat_id}")
+def delete_beat(
+    story_id: str,
+    chapter_id: str,
+    beat_id: str,
+    x_session_token: Optional[str] = Header(None, alias=SESSION_HEADER),
+) -> dict[str, Any]:
+    try:
+        session = story_service.require_session(story_id, _token(x_session_token))
+        beat = session.db.get_beat(beat_id)
+        if beat is None or beat.get("chapter_id") != chapter_id:
+            raise HTTPException(status_code=404, detail="beat not found")
+        session.db.delete_beat(beat_id)
+        return {"ok": True}
+    except AuthError as exc:
+        raise _http(exc) from exc
+
+
+@router.post("/stories/{story_id}/chapters/{chapter_id}/beats/reorder")
+def reorder_beats(
+    story_id: str,
+    chapter_id: str,
+    body: ReorderBody,
+    x_session_token: Optional[str] = Header(None, alias=SESSION_HEADER),
+) -> dict[str, Any]:
+    try:
+        session = story_service.require_session(story_id, _token(x_session_token))
+        return {"beats": session.db.reorder_beats(chapter_id, body.ordered_ids)}
+    except AuthError as exc:
+        raise _http(exc) from exc
+
+
+@router.get("/stories/{story_id}/chapters/{chapter_id}/working")
+def get_working_chapter(
     story_id: str,
     chapter_id: str,
     x_session_token: Optional[str] = Header(None, alias=SESSION_HEADER),
 ) -> dict[str, Any]:
     try:
         session = story_service.require_session(story_id, _token(x_session_token))
-        return {"prose": session.db.get_draft(chapter_id) or ""}
-    except AuthError as exc:
-        raise _http(exc) from exc
-
-
-@router.put("/stories/{story_id}/chapters/{chapter_id}/draft")
-def put_draft(
-    story_id: str,
-    chapter_id: str,
-    body: DraftBody,
-    x_session_token: Optional[str] = Header(None, alias=SESSION_HEADER),
-) -> dict[str, Any]:
-    try:
-        session = story_service.require_session(story_id, _token(x_session_token))
-        return session.db.set_draft(chapter_id, body.prose)
+        if session.db.get_chapter(chapter_id) is None:
+            raise HTTPException(status_code=404, detail="chapter not found")
+        prose = session.db.assemble_working_prose(chapter_id)
+        return {
+            "chapter_id": chapter_id,
+            "prose": prose,
+            "word_count": len(prose.split()) if prose.strip() else 0,
+            "beats": session.db.list_beats(chapter_id),
+        }
     except AuthError as exc:
         raise _http(exc) from exc
 
@@ -805,21 +923,7 @@ def get_continuity(
 ) -> dict[str, Any]:
     try:
         session = story_service.require_session(story_id, _token(x_session_token))
-        summaries = []
-        for ch in session.db.list_chapters():
-            if ch.get("has_official"):
-                summaries.append(
-                    {
-                        "chapter_id": ch["id"],
-                        "sort_order": ch["sort_order"],
-                        "title": ch.get("title"),
-                        "summary": session.db.get_chapter_summary(ch["id"]),
-                    }
-                )
-        return {
-            "rolling_notes": session.db.get_rolling_notes() or "",
-            "summaries": summaries,
-        }
+        return session.db.get_continuity()
     except AuthError as exc:
         raise _http(exc) from exc
 
@@ -833,6 +937,19 @@ def put_notes(
     try:
         session = story_service.require_session(story_id, _token(x_session_token))
         return session.db.set_rolling_notes(body.rolling_notes)
+    except AuthError as exc:
+        raise _http(exc) from exc
+
+
+@router.put("/stories/{story_id}/continuity/evolution")
+def put_evolution(
+    story_id: str,
+    body: EvolutionBody,
+    x_session_token: Optional[str] = Header(None, alias=SESSION_HEADER),
+) -> dict[str, Any]:
+    try:
+        session = story_service.require_session(story_id, _token(x_session_token))
+        return session.db.set_character_evolution(body.model_dump())
     except AuthError as exc:
         raise _http(exc) from exc
 
@@ -965,9 +1082,8 @@ async def import_manuscript_chapter(
             title=body.title,
             prose=body.prose,
             after_sort=body.after_sort,
-            pov_name=body.pov_name,
             purpose=body.purpose,
-            turn=body.turn,
+            summary=body.summary,
         )
         # Queue summary (same as Save chapter)
         chapter_id = imported["chapter"]["id"]
@@ -998,6 +1114,9 @@ def put_settings(body: SettingsBody) -> dict[str, Any]:
         ollama_model=body.ollama_model,
         tts_base_url=body.tts_base_url,
         ollama_think=body.ollama_think,
+        idle_lock_enabled=body.idle_lock_enabled,
+        idle_lock_minutes=body.idle_lock_minutes,
+        draft_self_review=body.draft_self_review,
     )
 
 
@@ -1021,11 +1140,37 @@ async def tts_speech(
     if ch is None:
         raise HTTPException(status_code=404, detail="chapter not found")
 
-    if body.source == "draft":
-        prose = session.db.get_draft(body.chapter_id) or ""
+    if body.text is not None:
+        text = body.text.strip()
+        if len(text) > TTS_TEXT_MAX_CHARS:
+            raise HTTPException(
+                status_code=400,
+                detail=f"TTS snippet too long (max {TTS_TEXT_MAX_CHARS} characters)",
+            )
+    elif body.from_here and body.source == "official":
+        parts: list[str] = []
+        start_order = int(ch.get("sort_order") or 0)
+        for row in session.db.list_chapters():
+            if int(row.get("sort_order") or 0) < start_order:
+                continue
+            if not row.get("has_official"):
+                continue
+            prose = (session.db.get_official_prose(row["id"]) or "").strip()
+            if not prose:
+                continue
+            title = (row.get("title") or "").strip() or f"Chapter {row['sort_order']}"
+            parts.append(f"Chapter {row['sort_order']}: {title}\n\n{prose}")
+        text = "\n\n\n".join(parts).strip()
+    elif body.source == "draft" and body.beat_id:
+        # Write segments: read this beat only (not the whole working chapter).
+        beat = session.db.get_beat(body.beat_id)
+        if beat is None or beat.get("chapter_id") != body.chapter_id:
+            raise HTTPException(status_code=404, detail="beat not found")
+        text = (beat.get("prose") or "").strip()
+    elif body.source == "draft":
+        text = (session.db.assemble_working_prose(body.chapter_id) or "").strip()
     else:
-        prose = session.db.get_official_prose(body.chapter_id) or ""
-    text = prose.strip()
+        text = (session.db.get_official_prose(body.chapter_id) or "").strip()
     if not text:
         raise HTTPException(status_code=400, detail="nothing to read aloud")
 
@@ -1110,31 +1255,72 @@ def export_markdown(
     x_session_token: Optional[str] = Header(None, alias=SESSION_HEADER),
 ) -> Response:
     """Download official manuscript as Markdown. Explicit user action; plaintext."""
+    from app.services import export as export_svc
+
     try:
         session = story_service.require_session(story_id, _token(x_session_token))
     except AuthError as exc:
         raise _http(exc) from exc
 
-    canon = session.db.get_canon()
-    title = (canon.get("working_title") or "story").strip() or "story"
-    chapters = chapter_svc.manuscript(session.db)
-    parts = [f"# {title}", ""]
-    for ch in chapters:
-        heading = f"## Chapter {ch['sort_order']}: {ch.get('title') or 'Untitled'}"
-        parts.append(heading)
-        parts.append("")
-        if ch.get("gap") or not ch.get("prose"):
-            parts.append("*(Not drafted)*")
-        else:
-            parts.append(ch["prose"].rstrip())
-        parts.append("")
-    body = "\n".join(parts).rstrip() + "\n"
-    safe = "".join(c if c.isalnum() or c in "-_ " else "" for c in title).strip() or "story"
-    filename = f"{safe.replace(' ', '_')}.md"
+    body, filename = export_svc.build_markdown(session.db)
     ops_log(event="export", msg="export_md", story_id=story_id, ok=True)
     return Response(
         content=body.encode("utf-8"),
         media_type="text/markdown; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.get("/stories/{story_id}/export.txt")
+def export_plaintext(
+    story_id: str,
+    x_session_token: Optional[str] = Header(None, alias=SESSION_HEADER),
+) -> Response:
+    """Download official manuscript as plain text. Explicit user action; plaintext."""
+    from app.services import export as export_svc
+
+    try:
+        session = story_service.require_session(story_id, _token(x_session_token))
+    except AuthError as exc:
+        raise _http(exc) from exc
+
+    body, filename = export_svc.build_plaintext(session.db)
+    ops_log(event="export", msg="export_txt", story_id=story_id, ok=True)
+    return Response(
+        content=body.encode("utf-8"),
+        media_type="text/plain; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.get("/stories/{story_id}/export.pdf")
+def export_pdf(
+    story_id: str,
+    x_session_token: Optional[str] = Header(None, alias=SESSION_HEADER),
+) -> Response:
+    """Download official manuscript as PDF. Explicit user action; plaintext leaves the vault."""
+    from app.services import export as export_svc
+
+    try:
+        session = story_service.require_session(story_id, _token(x_session_token))
+    except AuthError as exc:
+        raise _http(exc) from exc
+
+    try:
+        data, filename = export_svc.build_pdf(session.db)
+    except Exception as exc:
+        ops_log(
+            event="export",
+            msg="export_pdf_failed",
+            story_id=story_id,
+            ok=False,
+            error_code=type(exc).__name__,
+        )
+        raise HTTPException(status_code=500, detail=f"PDF export failed: {exc}") from exc
+    ops_log(event="export", msg="export_pdf", story_id=story_id, ok=True)
+    return Response(
+        content=data,
+        media_type="application/pdf",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
 
@@ -1156,6 +1342,34 @@ async def health_ollama() -> dict[str, Any]:
         "ollama_base_url": s["ollama_base_url"],
         "ollama_model": s["ollama_model"],
     }
+
+
+@router.get("/ollama/models")
+async def ollama_models(
+    base_url: Optional[str] = Query(None, description="Override Ollama base URL"),
+) -> dict[str, Any]:
+    """List models installed on the Ollama host (for Settings dropdown)."""
+    from app.ai.ollama_client import OllamaClient, OllamaError
+
+    s = app_settings.get()
+    url = (base_url or "").strip() or s["ollama_base_url"]
+    c = OllamaClient(base_url=url, model=s["ollama_model"])
+    try:
+        models = await c.list_models()
+        return {
+            "ok": True,
+            "ollama_base_url": url,
+            "models": models,
+            "ollama_model": s["ollama_model"],
+        }
+    except OllamaError as exc:
+        return {
+            "ok": False,
+            "ollama_base_url": url,
+            "models": [],
+            "ollama_model": s["ollama_model"],
+            "error": exc.code,
+        }
 
 
 @router.get("/health/tts")

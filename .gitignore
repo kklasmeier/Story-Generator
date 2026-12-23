@@ -22,6 +22,7 @@ build/
 # Story Builder runtime data (registry + encrypted story DBs)
 # Created automatically on first run under STORY_DATA_DIR (default: ./data)
 data/
+backups/
 *.sqlite
 *.sqlite3
 *.db

@@ -149,21 +149,21 @@ def test_roundtrip_cast_and_outline(app_client):
     ch = app_client.post(
         f"/api/stories/{story_id}/characters",
         headers=h,
-        json={"name": "Asha", "role": "Protagonist", "goal": "Survive"},
+        json={"name": "Asha", "role": "Protagonist", "personality": "Stubborn"},
     ).json()
     assert ch["name"] == "Asha"
 
     updated = app_client.put(
         f"/api/stories/{story_id}/characters/{ch['id']}",
         headers=h,
-        json={"pressure": "Time"},
+        json={"relationships": "Rivals with Kai"},
     ).json()
-    assert updated["pressure"] == "Time"
+    assert updated["relationships"] == "Rivals with Kai"
 
     chapter = app_client.post(
         f"/api/stories/{story_id}/chapters",
         headers=h,
-        json={"title": "Arrival", "purpose": "Setup", "turn": "Door opens"},
+        json={"title": "Arrival", "purpose": "Setup", "summary": "Door opens"},
     ).json()
     assert chapter["sort_order"] == 1
     assert chapter["title"] == "Arrival"
@@ -221,8 +221,13 @@ def test_passwordless_create_unlock_still_encrypted(app_client, data_dir):
     listed = app_client.get("/api/stories").json()["stories"]
     match = [s for s in listed if s["id"] == story_id][0]
     assert match["passwordless"] is True
+    assert match["display_label"] == "Open Desk"
 
     app_client.post(f"/api/stories/{story_id}/lock", headers=_headers(token))
+    listed_locked = app_client.get("/api/stories").json()["stories"]
+    match_locked = [s for s in listed_locked if s["id"] == story_id][0]
+    assert match_locked["display_label"] == "Open Desk"
+
     # One-click unlock: empty / omitted password
     unlocked = app_client.post(
         f"/api/stories/{story_id}/unlock",

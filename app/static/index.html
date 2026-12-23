@@ -2,12 +2,23 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>Story Builder</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=Source+Serif+4:opsz,wght@8..60,400;8..60,600;8..60,700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/app.css?v=20261215p4b" />
+  <link rel="stylesheet" href="/static/app.css?v=20261222a" />
+  <link rel="stylesheet" href="/static/mobile.css?v=20261222a" />
+  <script>
+    (function () {
+      try {
+        var pref = localStorage.getItem("sb-theme") || "system";
+        var dark = pref === "dark" || (pref !== "light" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+        document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
+        document.documentElement.style.colorScheme = dark ? "dark" : "light";
+      } catch (e) {}
+    })();
+  </script>
 </head>
 <body>
   <div class="app-wrap">
@@ -20,6 +31,11 @@
           <div class="brand-sub">Local · Encrypted at rest · One writer</div>
         </div>
         <div class="chrome-actions">
+          <select id="s_ui_theme_locked" class="field-input theme-chrome" style="width:auto;min-height:2rem;padding:0.25rem 0.45rem" aria-label="Appearance">
+            <option value="system">System</option>
+            <option value="light">Light</option>
+            <option value="dark">Dark</option>
+          </select>
           <button type="button" class="btn" id="btnSettingsLocked">Settings</button>
         </div>
       </div>
@@ -34,6 +50,7 @@
             <button type="button" class="nav-link" data-tab="cast">Cast</button>
             <button type="button" class="nav-link" data-tab="outline">Outline</button>
             <button type="button" class="nav-link" data-tab="manuscript">Manuscript</button>
+            <button type="button" class="nav-link" data-tab="fullstory">Full Story</button>
             <span class="sep" aria-hidden="true"></span>
             <div class="more-wrap">
               <button type="button" class="nav-link" id="btnMore">More ▾</button>
@@ -41,6 +58,7 @@
                 <button type="button" data-tab="continuity">Continuity</button>
                 <button type="button" data-tab="ailog">AI log</button>
                 <button type="button" data-tab="settings">Settings</button>
+                <button type="button" id="btnLockMore" class="m-lock-more">Lock story</button>
               </div>
             </div>
           </nav>
@@ -135,13 +153,29 @@
       <section id="viewStory" class="view" style="flex:1;min-height:0">
         <div id="ttsBar" class="toast-bar hidden" aria-live="polite" style="margin:0.5rem 0 0">
           <span id="ttsStatus">Idle</span>
+          <button type="button" class="btn" id="btnTtsPause" hidden>Pause</button>
+          <button type="button" class="btn" id="btnTtsBack" hidden title="Go back 15 seconds">−15s</button>
+          <button type="button" class="btn" id="btnTtsRestart" hidden title="Restart from the beginning">Restart</button>
           <button type="button" class="btn" id="btnTtsStop">Stop</button>
           <button type="button" class="btn" id="btnTtsRetry" hidden>Retry</button>
         </div>
         <div class="split" id="split">
           <button type="button" class="chat-scrim" id="chatScrim" aria-label="Dock chat and return to form"></button>
           <aside class="chat-panel" id="chatDock">
-            <div class="chat-head">
+            <div class="m-chat-grab" id="chatGrab" title="Drag to resize">
+              <div class="m-handle" aria-hidden="true"></div>
+              <div class="chat-head">
+                <div>
+                  <span>AI chat · <strong id="chatScopeMobile">Intake</strong></span>
+                  <span class="m-sheet-hint">Drag to resize · remembers next open</span>
+                </div>
+                <div class="chat-head-actions">
+                  <button type="button" class="btn" id="btnClearChatMobile" title="Clear this chat">Clear</button>
+                  <button type="button" class="btn" id="btnChatDone">Done</button>
+                </div>
+              </div>
+            </div>
+            <div class="chat-head desktop-chat-head">
               <span>AI chat · scope: <strong id="chatScope">Intake</strong></span>
               <div class="chat-head-actions">
                 <button type="button" class="btn" id="btnClearChat" title="Clear this chat and start over">Clear chat</button>
@@ -158,9 +192,11 @@
               </div>
               <div class="compose-row">
                 <textarea id="chatInput" class="field-input compose-input" rows="3" placeholder="Talk about the story — as much detail as you need…"></textarea>
-                <button type="button" class="btn primary" id="btnSend">Send</button>
+                <div class="compose-actions">
+                  <button type="button" class="btn primary" id="btnSend">Send</button>
+                  <button type="button" class="btn primary" id="btnUpdateFields" disabled>Apply</button>
+                </div>
               </div>
-              <button type="button" class="btn primary" id="btnUpdateFields" disabled>Apply</button>
               <div id="applyBar" class="toast-bar hidden">
                 <span>Fields updated.</span>
                 <button type="button" class="btn" id="btnUndo">Undo last apply</button>
@@ -180,28 +216,20 @@
           <main class="work" id="mainWork">
             <div id="tabIntake" class="tab-pane">
               <div class="work-head">
-                <h2>Canon — essentials</h2>
-                <p class="next-cue">Chat first, then <strong>Apply</strong> to fill fields. Edit anything, then <strong>Save canon</strong>. Next: Cast.</p>
+                <h2>Intake</h2>
+                <p class="next-cue">Fill by hand or chat → Apply — either path is fine. When the spine feels right, <strong>Save canon</strong>, then go to Cast.</p>
               </div>
               <div class="panel">
-                <div class="grid2">
-                  <div class="field">
-                    <div class="lbl"><label for="f_working_title">Working title</label>
-                      <span class="help-tip"><button type="button" class="help-btn" aria-label="About working title">?</button><span class="help-pop" role="tooltip"><strong>Working title</strong>Something to call the project. Encrypted with the story.</span></span>
-                    </div>
-                    <input id="f_working_title" class="field-input" data-canon />
+                <div class="field">
+                  <div class="lbl"><label for="f_working_title">Working title</label>
+                    <span class="help-tip"><button type="button" class="help-btn" aria-label="About working title">?</button><span class="help-pop" role="tooltip"><strong>Working title</strong>Something to call the project. Encrypted with the story.</span></span>
                   </div>
-                  <div class="field">
-                    <div class="lbl"><label for="f_genre">Genre</label>
-                      <span class="help-tip"><button type="button" class="help-btn" aria-label="About genre">?</button><span class="help-pop" role="tooltip"><strong>Genre</strong>Sets expectations for the AI (fantasy, thriller, romance…). Subgenre can sit in the same box.</span></span>
-                    </div>
-                    <input id="f_genre" class="field-input" data-canon />
-                  </div>
+                  <input id="f_working_title" class="field-input" data-canon />
                 </div>
                 <div class="field field-rich" data-rich>
                   <div class="field-label-row">
                     <div class="lbl"><label for="f_logline">Logline</label>
-                      <span class="help-tip"><button type="button" class="help-btn" aria-label="About logline">?</button><span class="help-pop" role="tooltip"><strong>Logline</strong>The basic story definition: who wants what, what’s in the way, stakes. Usually 1–3 sentences — the spine, not the whole outline.</span></span>
+                      <span class="help-tip"><button type="button" class="help-btn" aria-label="About logline">?</button><span class="help-pop" role="tooltip"><strong>Logline</strong>Story spine: who wants what, what’s in the way, stakes. Primary promise for AI packs.</span></span>
                     </div>
                     <div class="field-actions">
                       <div class="rich-toolbar" aria-label="Formatting">
@@ -220,26 +248,9 @@
                 <div class="grid2">
                   <div class="field">
                     <div class="lbl"><label for="f_tone">Tone</label>
-                      <span class="help-tip"><button type="button" class="help-btn" aria-label="About tone">?</button><span class="help-pop" role="tooltip"><strong>Tone</strong>How the story should feel — grim, witty, tender, etc. Guides prose mood in drafts.</span></span>
+                      <span class="help-tip"><button type="button" class="help-btn" aria-label="About tone">?</button><span class="help-pop" role="tooltip"><strong>Tone</strong>How the story should feel — guides prose mood.</span></span>
                     </div>
                     <input id="f_tone" class="field-input" data-canon />
-                  </div>
-                  <div class="field">
-                    <div class="lbl"><label for="f_pov">POV</label>
-                      <span class="help-tip"><button type="button" class="help-btn" aria-label="About POV">?</button><span class="help-pop" role="tooltip"><strong>POV</strong>Who tells the story (1st / 3rd limited / etc.) and whether POV can rotate.</span></span>
-                    </div>
-                    <input id="f_pov" class="field-input" data-canon />
-                  </div>
-                  <div class="field">
-                    <div class="lbl"><label for="f_tense">Tense</label>
-                      <span class="help-tip"><button type="button" class="help-btn" aria-label="About tense">?</button><span class="help-pop" role="tooltip"><strong>Tense</strong>Almost always Past for novels. Present is a deliberate style choice.</span></span>
-                    </div>
-                    <select id="f_tense" class="field-input" data-canon>
-                      <option value="">—</option>
-                      <option value="past">Past</option>
-                      <option value="present">Present</option>
-                      <option value="mixed">Mixed</option>
-                    </select>
                   </div>
                   <div class="field">
                     <div class="lbl"><label for="f_rating">Rating</label>
@@ -254,99 +265,9 @@
                     </select>
                   </div>
                 </div>
-                <div class="field field-rich" data-rich>
-                  <div class="field-label-row">
-                    <div class="lbl"><label for="f_setting">Story setting</label>
-                      <span class="help-tip"><button type="button" class="help-btn" aria-label="About story setting">?</button><span class="help-pop" role="tooltip"><strong>Story setting</strong>The default world frame — where/when the story lives. Travel places go on each chapter’s scene card.</span></span>
-                    </div>
-                    <div class="field-actions">
-                      <div class="rich-toolbar" aria-label="Formatting">
-                        <button type="button" class="tool" data-fmt="bold" title="Bold">B</button>
-                        <button type="button" class="tool" data-fmt="italic" title="Italic">I</button>
-                        <button type="button" class="tool" data-fmt="ul" title="Bullet list">•</button>
-                        <button type="button" class="tool" data-fmt="ol" title="Numbered list">1.</button>
-                      </div>
-                      <button type="button" class="expand-chip" data-expand="Story setting">Expand</button>
-                    </div>
-                  </div>
-                  <div class="rich-wrap">
-                    <textarea id="f_setting" class="field-input rich" rows="3" data-canon data-expand-src data-autogrow spellcheck="true"></textarea>
-                  </div>
-                </div>
-                <div class="field field-rich" data-rich>
-                  <div class="field-label-row">
-                    <div class="lbl"><label for="f_must_haves">Must-haves</label>
-                      <span class="help-tip"><button type="button" class="help-btn" aria-label="About must haves">?</button><span class="help-pop" role="tooltip"><strong>Must haves</strong>Things that must appear or be true. Bullets are fine.</span></span>
-                    </div>
-                    <div class="field-actions">
-                      <div class="rich-toolbar" aria-label="Formatting">
-                        <button type="button" class="tool" data-fmt="bold" title="Bold">B</button>
-                        <button type="button" class="tool" data-fmt="italic" title="Italic">I</button>
-                        <button type="button" class="tool" data-fmt="ul" title="Bullet list">•</button>
-                        <button type="button" class="tool" data-fmt="ol" title="Numbered list">1.</button>
-                      </div>
-                      <button type="button" class="expand-chip" data-expand="Must-haves">Expand</button>
-                    </div>
-                  </div>
-                  <div class="rich-wrap">
-                    <textarea id="f_must_haves" class="field-input rich" rows="3" data-canon data-expand-src data-autogrow spellcheck="true"></textarea>
-                  </div>
-                </div>
-                <div class="field field-rich" data-rich>
-                  <div class="field-label-row">
-                    <div class="lbl"><label for="f_hard_nos">Hard nos</label>
-                      <span class="help-tip"><button type="button" class="help-btn" aria-label="About hard nos">?</button><span class="help-pop" role="tooltip"><strong>Hard nos</strong>Things that must not appear. Bullets are fine.</span></span>
-                    </div>
-                    <div class="field-actions">
-                      <div class="rich-toolbar" aria-label="Formatting">
-                        <button type="button" class="tool" data-fmt="bold" title="Bold">B</button>
-                        <button type="button" class="tool" data-fmt="italic" title="Italic">I</button>
-                        <button type="button" class="tool" data-fmt="ul" title="Bullet list">•</button>
-                        <button type="button" class="tool" data-fmt="ol" title="Numbered list">1.</button>
-                      </div>
-                      <button type="button" class="expand-chip" data-expand="Hard nos">Expand</button>
-                    </div>
-                  </div>
-                  <div class="rich-wrap">
-                    <textarea id="f_hard_nos" class="field-input rich" rows="3" data-canon data-expand-src data-autogrow spellcheck="true"></textarea>
-                  </div>
-                </div>
-                <button type="button" class="btn" id="btnToggleCanonOpt" data-toggle="opt-canon">Show optional</button>
-                <div class="optional" id="opt-canon">
-                  <div class="optional-label">Optional</div>
-                  <div class="field">
-                    <label for="f_themes">Themes</label>
-                    <input id="f_themes" class="field-input" data-canon />
-                  </div>
-                  <div class="field">
-                    <label for="f_ending_intention">Ending intention</label>
-                    <input id="f_ending_intention" class="field-input" data-canon />
-                  </div>
-                  <div class="field">
-                    <label for="f_comps">“Feels like” comps</label>
-                    <input id="f_comps" class="field-input" data-canon />
-                  </div>
-                  <div class="field field-rich" data-rich>
-                    <div class="field-label-row">
-                      <label for="f_style_notes">Extra style notes</label>
-                      <div class="field-actions">
-                      <div class="rich-toolbar" aria-label="Formatting">
-                        <button type="button" class="tool" data-fmt="bold" title="Bold">B</button>
-                        <button type="button" class="tool" data-fmt="italic" title="Italic">I</button>
-                        <button type="button" class="tool" data-fmt="ul" title="Bullet list">•</button>
-                        <button type="button" class="tool" data-fmt="ol" title="Numbered list">1.</button>
-                      </div>
-                      <button type="button" class="expand-chip" data-expand="Extra style notes">Expand</button>
-                    </div>
-                    </div>
-                    <div class="rich-wrap">
-                      <textarea id="f_style_notes" class="field-input rich" rows="3" data-canon data-expand-src data-autogrow spellcheck="true" placeholder="Override default literary-readable style"></textarea>
-                  </div>
-                  </div>
-                </div>
                 <div style="display:flex;gap:0.5rem;align-items:center;margin-top:0.75rem;flex-wrap:wrap">
                   <button type="button" class="btn primary" id="btnSaveCanon">Save canon</button>
-                  <span class="note" id="canonSavedAt"></span>
+                  <span class="note" id="canonSavedAt">Autosave on edit · Save canon locks these four for AI packs.</span>
                 </div>
               </div>
             </div>
@@ -354,7 +275,7 @@
             <div id="tabCast" class="tab-pane hidden">
               <div class="work-head">
                 <h2>Cast</h2>
-                <p class="next-cue">Chat carries forward from Intake when you first open Cast. Update the selected character from chat, or edit fields (autosave).</p>
+                <p class="next-cue">Name, nicknames, role, personality, relationships. Hand-fill or chat → Apply are equal. When the core people feel clear, build the Outline.</p>
               </div>
               <div class="panel">
                 <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.75rem">
@@ -370,33 +291,56 @@
 
             <div id="tabOutline" class="tab-pane hidden">
               <div class="work-head">
-                <h2>Outline</h2>
-                <p class="next-cue">Open a chapter to plan and write. Manuscript always follows this order.</p>
+                <h2>Chapter list</h2>
+                <p class="next-cue">Partial outlines are fine. Open a chapter to plan <strong>beats</strong> and write <strong>segments</strong>. Full story follows this order — only after Save chapter.</p>
               </div>
               <div class="panel">
                 <div style="display:flex;gap:0.4rem;flex-wrap:wrap;align-items:center;justify-content:space-between;margin-bottom:0.5rem">
-                  <strong>Chapter list</strong>
-                  <div style="display:flex;gap:0.4rem;flex-wrap:wrap">
-                    <button type="button" class="btn primary" id="btnAddChapter">+ Add at end</button>
-                    <button type="button" class="btn" id="btnToggleOutlineOpt">Show optional fields on cards</button>
-                  </div>
+                  <strong>Chapters</strong>
+                  <button type="button" class="btn primary" id="btnAddChapter">+ Add at end</button>
                 </div>
                 <div id="chapterList"></div>
-                <p class="note">Fields autosave. Insert between · ↑↓ reorder · Delete removes the chapter (and its manuscript text / summary) after confirm · numbers renumber. Manuscript follows this order.</p>
+                <p class="note">Fields autosave. Insert · ↑↓ reorder · Delete (confirm). <strong>Saved</strong> = you’ve pressed Save Chapter (shows in Manuscript). <strong>Working</strong> = still drafting segments.</p>
               </div>
             </div>
 
             <div id="tabManuscript" class="tab-pane hidden">
               <div class="work-head">
                 <h2>Manuscript</h2>
-                <p class="next-cue">Collapsed chapters — expand to read. Edit opens Write.</p>
+                <p class="next-cue">Saved chapters only. Gaps = Working (segments exist, not yet saved). Edit opens Write segments.</p>
+              </div>
+              <div class="m-read-mode" role="group" aria-label="Read mode">
+                <button type="button" class="on" data-read-mode="manuscript">Chapters</button>
+                <button type="button" data-read-mode="fullstory">Full story</button>
               </div>
               <div class="panel">
                 <div style="display:flex;justify-content:flex-end;gap:0.4rem;flex-wrap:wrap;margin-bottom:0.75rem">
-                  <button type="button" class="btn" id="btnExportMd" title="Download official chapters as Markdown (plaintext)">Export…</button>
+                  <button type="button" class="btn" id="btnReadMsSelection" title="Select text in a chapter, then start reading from there">Read from selection</button>
+                  <button type="button" class="btn" id="btnExportMd" title="Download the full official story">Export…</button>
                   <button type="button" class="btn" id="btnImport">Add existing chapter</button>
                 </div>
                 <div id="manuscriptList"></div>
+              </div>
+            </div>
+
+            <div id="tabFullStory" class="tab-pane hidden">
+              <div class="work-head">
+                <h2>Full Story</h2>
+                <p class="next-cue">Only chapters you’ve Saved — continuous read in outline order.</p>
+              </div>
+              <div class="m-read-mode" role="group" aria-label="Read mode">
+                <button type="button" data-read-mode="manuscript">Chapters</button>
+                <button type="button" class="on" data-read-mode="fullstory">Full story</button>
+              </div>
+              <div class="m-fs-toolbar">
+                <button type="button" class="btn primary" id="btnReadFullStory">Read aloud</button>
+                <button type="button" class="btn" id="btnReadFsSelection" title="Select text, then read from there through the rest of the story">Read from selection</button>
+              </div>
+              <div class="panel">
+                <div style="display:flex;justify-content:flex-end;gap:0.4rem;flex-wrap:wrap;margin-bottom:0.75rem">
+                  <button type="button" class="btn" id="btnExportMdFull" title="Download the full official story">Export…</button>
+                </div>
+                <article id="fullStoryBody" class="full-story" aria-live="polite"></article>
               </div>
             </div>
 
@@ -406,51 +350,73 @@
                   <div style="display:flex;gap:0.4rem;flex-wrap:wrap">
                     <button type="button" class="btn" id="btnBackOutline">← Outline</button>
                     <button type="button" class="btn hidden" id="btnBackManuscript">← Manuscript</button>
+                    <button type="button" class="btn hidden" id="btnBackFullStory">← Full Story</button>
                   </div>
-                  <div class="stage-tabs" id="stageTabs">
-                    <button type="button" class="btn on" data-stage="plan">1. Plan</button>
-                    <button type="button" class="btn" data-stage="write">2. Write</button>
+                  <div class="stage-tabs" id="stageTabs" role="tablist" aria-label="Chapter stages">
+                    <button type="button" class="on" data-stage="plan" role="tab" aria-selected="true">1. Plan beats</button>
+                    <button type="button" data-stage="write" role="tab" aria-selected="false">2. Write segments</button>
                   </div>
                 </div>
               </div>
-              <details class="outline-brief" id="outlineBrief">
-                <summary>
-                  <span class="outline-brief-chevron" aria-hidden="true">▼</span>
-                  <span id="outlineBriefSummary">Outline row</span>
-                </summary>
-                <div class="outline-brief-body">
-                  <div class="field">
-                    <label>Title</label>
-                    <div class="outline-brief-val" id="ob_title">—</div>
-                  </div>
-                  <div class="field">
-                    <label>Purpose</label>
-                    <div class="outline-brief-val" id="ob_purpose">—</div>
-                  </div>
-                  <div class="field">
-                    <label>Turn</label>
-                    <div class="outline-brief-val" id="ob_turn">—</div>
-                  </div>
-                  <div class="field">
-                    <label>Hook</label>
-                    <div class="outline-brief-val" id="ob_hook">—</div>
-                  </div>
-                  <p class="note" style="margin:0">From Outline — edit there if you need to change these.</p>
-                </div>
-              </details>
-              <div id="stagePlan" class="panel">
-                <h3 style="margin-top:0;font-family:var(--font-prose)">Plan beats</h3>
-                <div class="field">
-                  <div class="lbl"><label for="sc_place">Place</label>
-                    <span class="help-tip"><button type="button" class="help-btn" aria-label="About place">?</button><span class="help-pop" role="tooltip"><strong>Place</strong>Local place for this chapter (not the whole-world setting from Intake).</span></span>
-                  </div>
-                  <input id="sc_place" class="field-input" data-scene />
-                </div>
-                <div class="field field-rich" data-rich>
-                  <div class="field-label-row">
-                    <div class="lbl"><label for="sc_goal">Goal</label>
-                      <span class="help-tip"><button type="button" class="help-btn" aria-label="About scene goal">?</button><span class="help-pop" role="tooltip"><strong>Goal</strong>What the POV character is trying to do in this chapter.</span></span>
+
+              <div class="chapter-path" aria-label="Chapter workflow">
+                <div class="step on" data-path="plan"><strong><span class="num">1</span> Plan beats</strong> Ordered segments — not a chapter dump</div>
+                <div class="step" data-path="write"><strong><span class="num">2</span> Write segments</strong> One beat at a time · append · Save chapter</div>
+              </div>
+
+              <div id="stagePlan" class="hpanel on">
+                <h2 style="font-family:var(--font-prose);font-size:1.25rem;margin:0 0 0.35rem">Plan beats</h2>
+                <ol class="how-list">
+                  <li>Write your <strong>Chapter setup</strong> below (saved on this chapter) — the detailed brief you’d otherwise paste into chat.</li>
+                  <li>Ask chat to draft beats from the setup → <strong>Apply beats to list</strong>, or add by hand.</li>
+                  <li>Reorder beats = reading order. When the list looks right → <strong>Write segments</strong>.</li>
+                </ol>
+                <div class="panel">
+                  <div class="lbl" style="margin-bottom:0.35rem"><span style="text-transform:uppercase;letter-spacing:0.05em;font-weight:600;font-size:0.78rem;color:var(--muted)">Chapter summary (from Outline)</span></div>
+                  <p class="note" id="planChapterSummary" style="margin:0 0 0.85rem">—</p>
+                  <div class="field" style="margin:0 0 0.85rem">
+                    <div class="field-label-row">
+                      <label for="planChapterSetup">Chapter setup</label>
+                      <span class="help-tip"><button type="button" class="help-btn" aria-label="About chapter setup">?</button><span class="help-pop" role="tooltip"><strong>Chapter setup</strong>Your long planning brief for this chapter — scenes you want, beats of business, props, emotional turns, constraints. Autosaved. Beat-plan AI uses this as primary fuel so you don’t re-paste it into chat.</span></span>
                     </div>
+                    <textarea id="planChapterSetup" class="field-input" rows="10" data-autogrow spellcheck="true" style="min-height:10rem;resize:vertical" placeholder="Paste or write the full chapter setup here — everything you’d tell the AI before asking it to draft beats…"></textarea>
+                    <p class="note" style="margin:0.35rem 0 0">Autosaves. Then in chat: e.g. “Draft beats from the chapter setup.”</p>
+                  </div>
+                  <div style="display:flex;gap:0.4rem;flex-wrap:wrap;margin-bottom:0.65rem">
+                    <button type="button" class="btn primary" id="btnAddBeat">+ Add beat</button>
+                  </div>
+                  <div id="beatList"></div>
+                  <p class="note" style="margin-top:0.65rem">No scene card. Beats are first-class rows. Reorder changes how the chapter reads when assembled.</p>
+                </div>
+                <button type="button" class="btn primary lg" id="btnNextWrite">Next: Write segments →</button>
+              </div>
+
+              <div id="stageWrite" class="hpanel hidden">
+                <div class="write-seg-head">
+                  <div>
+                    <h2 style="font-family:var(--font-prose);font-size:1.25rem;margin:0 0 0.25rem">Write segments</h2>
+                    <p class="note" style="margin:0">One beat at a time. The box below is where the chapter gets written.</p>
+                  </div>
+                  <button type="button" class="btn" id="btnBackPlan">← Plan beats</button>
+                </div>
+
+                <div class="beat-strip" id="beatStrip" role="tablist" aria-label="Chapter beats"></div>
+
+                <div class="beat-context" id="beatContext">
+                  <div>
+                    <div class="lbl" style="margin:0 0 0.2rem"><span style="text-transform:uppercase;letter-spacing:0.05em;font-weight:600;font-size:0.72rem;color:var(--muted)">This beat’s plan</span></div>
+                    <strong id="beatContextLabel">—</strong>
+                    <p class="note" id="beatContextBrief" style="margin:0.25rem 0 0">Select a beat to write.</p>
+                    <div id="beatContextNotesWrap" class="hidden" style="margin-top:0.55rem">
+                      <div class="lbl" style="margin:0 0 0.2rem"><span style="text-transform:uppercase;letter-spacing:0.05em;font-weight:600;font-size:0.72rem;color:var(--muted)">Notes (your reminders — not in Draft pack)</span></div>
+                      <p class="note" id="beatContextNotes" style="margin:0;white-space:pre-wrap"></p>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="panel prose-hero field-rich" data-rich>
+                  <div class="field-label-row">
+                    <h3 style="margin:0;font-family:var(--font-prose);font-size:1.15rem">Segment prose</h3>
                     <div class="field-actions">
                       <div class="rich-toolbar" aria-label="Formatting">
                         <button type="button" class="tool" data-fmt="bold" title="Bold">B</button>
@@ -458,102 +424,94 @@
                         <button type="button" class="tool" data-fmt="ul" title="Bullet list">•</button>
                         <button type="button" class="tool" data-fmt="ol" title="Numbered list">1.</button>
                       </div>
-                      <button type="button" class="expand-chip" data-expand="Goal">Expand</button>
+                      <button type="button" class="btn" id="btnRewriteSelection" title="Select a passage, then rewrite it">Rewrite selection…</button>
+                      <button type="button" class="expand-chip" data-expand="Segment prose">Expand</button>
                     </div>
                   </div>
-                  <div class="rich-wrap">
-                    <textarea id="sc_goal" class="field-input rich" rows="2" data-scene data-expand-src data-autogrow spellcheck="true"></textarea>
+                  <div id="rewriteHighlightBar" class="toast-bar hidden" style="margin-bottom:0.55rem">
+                    <span id="rewriteHighlightMsg">Rewritten passage is selected below.</span>
+                    <button type="button" class="btn" id="btnUndoRewrite" style="margin-left:auto">Undo rewrite</button>
+                    <button type="button" class="btn" id="btnRedoRewrite" disabled>Redo</button>
                   </div>
-                </div>
-                <div class="field field-rich" data-rich>
-                  <div class="field-label-row">
-                    <div class="lbl"><label for="sc_obstacle">Obstacle</label>
-                      <span class="help-tip"><button type="button" class="help-btn" aria-label="About obstacle">?</button><span class="help-pop" role="tooltip"><strong>Obstacle</strong>What stands in the way — keeps the scene from being a walkthrough.</span></span>
+                  <div class="rich-wrap draft-editor-wrap" id="draftEditorWrap">
+                    <pre class="draft-highlight-backdrop" id="f_draft_backdrop" aria-hidden="true"></pre>
+                    <textarea id="f_segment" class="field-input rich draft-editor segment-prose" rows="16" data-expand-src spellcheck="true" placeholder="The writing for this beat goes here — draft with AI, continue if it stops early, or paste your own."></textarea>
+                  </div>
+
+                  <div class="seg-actions m-write-tools-desktop">
+                    <div class="seg-action">
+                      <button type="button" class="btn primary lg" id="btnWriteSegment">Draft with AI</button>
+                      <p class="note">Fresh draft of <em>this</em> beat from its plan. Replaces empty text (or asks before overwriting).</p>
                     </div>
-                    <div class="field-actions">
-                      <div class="rich-toolbar" aria-label="Formatting">
-                        <button type="button" class="tool" data-fmt="bold" title="Bold">B</button>
-                        <button type="button" class="tool" data-fmt="italic" title="Italic">I</button>
-                        <button type="button" class="tool" data-fmt="ul" title="Bullet list">•</button>
-                        <button type="button" class="tool" data-fmt="ol" title="Numbered list">1.</button>
+                    <div class="seg-action">
+                      <button type="button" class="btn" id="btnContinueSegment">Keep going</button>
+                      <p class="note">Adds more from the <em>end</em> of what’s already here — use if the model stopped mid-scene.</p>
+                    </div>
+                    <div class="seg-action">
+                      <button type="button" class="btn" id="btnPasteSegment">Paste my writing…</button>
+                      <p class="note">You wrote this beat yourself — paste it in instead of generating.</p>
+                    </div>
+                  </div>
+                  <div class="seg-actions-m m-write-start">
+                    <button type="button" class="btn primary lg" id="btnWriteSegmentMobile">Draft with AI</button>
+                    <button type="button" class="btn" id="btnContinueSegmentMobile">Keep going</button>
+                    <button type="button" class="btn" id="btnPasteSegmentMobile">Paste my writing…</button>
+                  </div>
+
+                  <div class="seg-tools">
+                    <button type="button" class="btn" id="btnReadDraft" title="Speak this segment via Kokoro">Read aloud</button>
+                    <button type="button" class="btn" id="btnVersions">Older versions…</button>
+                    <details class="working-inline" id="workingChapterFold">
+                      <summary>Preview chapter</summary>
+                      <div class="prose working-chapter" id="workingChapterPreview">
+                        <p class="note" style="margin:0">Working segments appear here once drafted.</p>
                       </div>
-                      <button type="button" class="expand-chip" data-expand="Obstacle">Expand</button>
-                    </div>
-                  </div>
-                  <div class="rich-wrap">
-                    <textarea id="sc_obstacle" class="field-input rich" rows="2" data-scene data-expand-src data-autogrow spellcheck="true"></textarea>
+                    </details>
                   </div>
                 </div>
-                <div class="grid2">
-                  <div class="field"><label for="sc_pov">POV</label><input id="sc_pov" class="field-input" data-scene /></div>
-                  <div class="field"><label for="sc_time">Time</label><input id="sc_time" class="field-input" data-scene /></div>
-                </div>
-                <div class="field field-rich md-field" data-md-field="beats" data-rich>
-                  <div class="field-label-row">
-                    <div class="lbl"><label for="sc_beats">Beats (concrete events)</label>
-                      <span class="help-tip"><button type="button" class="help-btn" aria-label="About beats">?</button><span class="help-pop" role="tooltip"><strong>Beats</strong>Concrete events this chapter must hit (about 3–7). Not prose — a checklist the draft should cover.</span></span>
-                    </div>
-                    <div style="display:flex;gap:0.35rem;align-items:center;flex-wrap:wrap">
-                      <div class="md-mode-toggle" role="group" aria-label="Beats view">
-                        <button type="button" class="md-mode on" data-mode="preview">Preview</button>
-                        <button type="button" class="md-mode" data-mode="edit">Edit</button>
-                      </div>
-                      <div class="field-actions">
-                      <div class="rich-toolbar" aria-label="Formatting">
-                        <button type="button" class="tool" data-fmt="bold" title="Bold">B</button>
-                        <button type="button" class="tool" data-fmt="italic" title="Italic">I</button>
-                        <button type="button" class="tool" data-fmt="ul" title="Bullet list">•</button>
-                        <button type="button" class="tool" data-fmt="ol" title="Numbered list">1.</button>
-                      </div>
-                      <button type="button" class="expand-chip" data-expand="Beats">Expand</button>
-                    </div>
+
+                <details class="summary-fold" id="beatSummaryFold">
+                  <summary>
+                    <span class="summary-fold-title">
+                      <span class="summary-fold-chevron" aria-hidden="true">▸</span>
+                      Beat summary
+                      <span class="help-tip" onclick="event.preventDefault()"><button type="button" class="help-btn" aria-label="About beat summary">?</button><span class="help-pop" role="tooltip"><strong>Beat summary</strong>Short recall of this beat. The next beat’s AI draft uses these — not the full prose.</span></span>
+                    </span>
+                    <span class="summary-fold-status badge gap" id="beatSummaryStatus">Not done</span>
+                  </summary>
+                  <div class="summary-fold-body">
+                    <textarea class="field-input summary-fold-text" id="beatSummaryText" rows="4" placeholder="After you draft, write a short recall of what happened in this beat…" data-autogrow spellcheck="true"></textarea>
+                    <div class="summary-fold-actions">
+                      <button type="button" class="btn primary" id="btnSummarizeBeat">Summarize (AI)</button>
+                      <span class="note" style="margin:0">Needed before moving on — next beat’s draft uses this, not the full prose.</span>
                     </div>
                   </div>
-                  <div class="rich-wrap">
-                    <textarea id="sc_beats" class="field-input rich" rows="8" data-scene data-expand-src data-autogrow spellcheck="true"></textarea>
-                  </div>
-                  <div class="md-preview md" id="sc_beats_preview" hidden></div>
-                </div>
-                <button type="button" class="btn primary" id="btnNextWrite">Next: Write</button>
-              </div>
-              <div id="stageWrite" class="panel hidden">
-                <h3 style="margin-top:0;font-family:var(--font-prose)">Write</h3>
-                <div style="display:flex;gap:0.4rem;flex-wrap:wrap;margin-bottom:0.75rem">
-                  <button type="button" class="btn primary" id="btnWriteDraft">Write draft from beats</button>
-                  <button type="button" class="btn" id="btnContinueDraft">Continue</button>
-                  <button type="button" class="btn" id="btnPasteDraft">Paste…</button>
-                  <button type="button" class="btn" id="btnVersions">View older versions…</button>
-                  <button type="button" class="btn" id="btnReadDraft" title="Speak the current draft via Kokoro on the PC">Read aloud</button>
-                </div>
-                <div class="field field-rich md-field" data-md-field="draft" data-rich>
-                  <div class="field-label-row">
-                    <label for="f_draft">Draft prose</label>
-                    <div style="display:flex;gap:0.35rem;align-items:center;flex-wrap:wrap">
-                      <div class="md-mode-toggle" role="group" aria-label="Draft view">
-                        <button type="button" class="md-mode on" data-mode="preview">Preview</button>
-                        <button type="button" class="md-mode" data-mode="edit">Edit</button>
-                      </div>
-                      <div class="field-actions">
-                      <div class="rich-toolbar" aria-label="Formatting">
-                        <button type="button" class="tool" data-fmt="bold" title="Bold">B</button>
-                        <button type="button" class="tool" data-fmt="italic" title="Italic">I</button>
-                        <button type="button" class="tool" data-fmt="ul" title="Bullet list">•</button>
-                        <button type="button" class="tool" data-fmt="ol" title="Numbered list">1.</button>
-                      </div>
-                      <button type="button" class="expand-chip" data-expand="Chapter draft">Expand</button>
-                    </div>
-                    </div>
-                  </div>
-                  <p class="note" style="margin:0 0 0.45rem">Markdown is rendered in Preview. Switch to Edit to change the source.</p>
-                  <div class="rich-wrap">
-                    <textarea id="f_draft" class="field-input rich" rows="18" data-expand-src data-autogrow spellcheck="true"></textarea>
-                  </div>
-                  <div class="md-preview md prose" id="f_draft_preview" hidden></div>
-                </div>
-                <div style="display:flex;gap:0.5rem;align-items:center;flex-wrap:wrap;margin-top:0.75rem">
-                  <button type="button" class="btn primary" id="btnSaveChapter">Save chapter</button>
+                </details>
+
+                <div class="save-bar m-write-tools-desktop">
+                  <button type="button" class="btn primary lg" id="btnSaveChapterDesktop">Save Chapter</button>
                   <button type="button" class="btn" id="btnCancelChapter">Cancel</button>
-                  <span class="note" id="saveChapterMsg"></span>
+                  <button type="button" class="btn hidden" id="btnUndoRewrite2">Undo rewrite</button>
+                  <button type="button" class="btn hidden" id="btnRedoRewrite2">Redo rewrite</button>
+                  <span class="note" id="saveChapterMsg" style="margin:0">→ Manuscript · Continuity</span>
+                </div>
+                <div class="m-write-tools">
+                  <div class="m-write-primary">
+                    <button type="button" class="btn primary" id="btnSaveChapter">Save Chapter</button>
+                    <div class="m-write-menu-wrap">
+                      <button type="button" class="btn" id="btnWriteMore" aria-expanded="false" aria-haspopup="true" title="More tools">···</button>
+                      <div class="m-write-menu" id="writeMoreMenu" role="menu">
+                        <button type="button" role="menuitem" id="btnReadDraftMenu">Read aloud</button>
+                        <button type="button" role="menuitem" id="btnRewriteSelectionMenu">Rewrite selection…</button>
+                        <button type="button" role="menuitem" id="btnContinueDraftMenu">Keep going</button>
+                        <button type="button" role="menuitem" id="btnPreviewChapterMenu">Preview chapter</button>
+                        <button type="button" role="menuitem" id="btnVersionsMenu">Versions…</button>
+                        <button type="button" role="menuitem" id="btnCancelChapterMenu">Cancel (don’t promote)</button>
+                        <button type="button" role="menuitem" id="btnEditPlanMenu">Edit plan beats</button>
+                      </div>
+                    </div>
+                  </div>
+                  <span class="note" id="saveChapterMsgMobile" style="display:block;margin-top:0.35rem">→ Manuscript · Continuity</span>
                 </div>
               </div>
             </div>
@@ -561,41 +519,52 @@
             <div id="tabContinuity" class="tab-pane hidden">
               <div class="work-head">
                 <h2>Continuity</h2>
-                <p class="next-cue">Rolling notes + per-chapter summaries (editable). Summaries refresh on Save chapter.</p>
+                <p class="next-cue">No Continuity chat. After <strong>Save Chapter</strong>: one-shot update to rolling notes + character evolution. Summaries live on Write / Outline.</p>
+              </div>
+              <div class="panel" style="background:var(--paper-2, #f7f5f1)">
+                <p class="note" style="margin:0"><strong>Where summaries live</strong><br />
+                  · <strong>Per beat</strong> — segment summary on each beat (Write segments) → feeds the next beat’s draft.<br />
+                  · <strong>Per chapter</strong> — chapter summary on the Outline row (plan up front; optional refresh from prose).<br />
+                  Continuity does <em>not</em> store a separate chapter/beat summary list.</p>
+              </div>
+              <div id="notesDeltaBar" class="toast-bar hidden" style="margin-bottom:0.75rem;align-items:flex-start">
+                <div style="flex:1;min-width:0">
+                  <strong id="notesDeltaTitle">Suggested Continuity update</strong>
+                  <p class="note" id="notesDeltaHint" style="margin:0.25rem 0 0">Review, then Apply — this writes rolling notes and character evolution.</p>
+                  <pre id="notesDeltaPreview" style="margin:0.35rem 0 0;white-space:pre-wrap;font-family:var(--font-prose);font-size:0.88rem;max-height:12rem;overflow:auto"></pre>
+                </div>
+                <div style="display:flex;gap:0.35rem;flex-wrap:wrap">
+                  <button type="button" class="btn primary" id="btnApplyNotesDelta">Apply Continuity update</button>
+                  <button type="button" class="btn ghost" id="btnDismissNotesDelta">Dismiss</button>
+                </div>
+              </div>
+              <div class="panel field-rich" data-rich>
+                <div class="field-label-row">
+                  <div class="lbl"><label for="f_rolling_notes">Rolling notes</label>
+                    <span class="help-tip"><button type="button" class="help-btn" aria-label="About rolling notes">?</button><span class="help-pop" role="tooltip"><strong>Rolling notes</strong>Book-level facts: who knows what, injuries, time, open threads. Fed into Beat-plan and Write packs.</span></span>
+                  </div>
+                  <div class="field-actions">
+                    <div class="rich-toolbar" aria-label="Formatting">
+                      <button type="button" class="tool" data-fmt="bold" title="Bold">B</button>
+                      <button type="button" class="tool" data-fmt="italic" title="Italic">I</button>
+                      <button type="button" class="tool" data-fmt="ul" title="Bullet list">•</button>
+                      <button type="button" class="tool" data-fmt="ol" title="Numbered list">1.</button>
+                    </div>
+                    <button type="button" class="expand-chip" data-expand="Rolling notes">Expand</button>
+                  </div>
+                </div>
+                <div class="rich-wrap">
+                  <textarea id="f_rolling_notes" class="field-input rich" rows="8" data-expand-src data-autogrow spellcheck="true"></textarea>
+                </div>
+                <p class="note">Editable anytime · autosave. Also updated by one-shot after Save chapter.</p>
               </div>
               <div class="panel">
-                <div id="notesDeltaBar" class="toast-bar hidden" style="margin-bottom:0.75rem;align-items:flex-start">
-                  <div style="flex:1;min-width:0">
-                    <strong>Suggested rolling-notes update</strong>
-                    <pre id="notesDeltaPreview" style="margin:0.35rem 0 0;white-space:pre-wrap;font-family:var(--font-prose);font-size:0.88rem;max-height:8rem;overflow:auto"></pre>
-                  </div>
-                  <div style="display:flex;gap:0.35rem;flex-wrap:wrap">
-                    <button type="button" class="btn primary" id="btnApplyNotesDelta">Apply to notes</button>
-                    <button type="button" class="btn ghost" id="btnDismissNotesDelta">Dismiss</button>
-                  </div>
+                <div class="lbl" style="margin-bottom:0.55rem"><span style="text-transform:uppercase;letter-spacing:0.05em;font-weight:600;font-size:0.78rem;color:var(--muted)">Character evolution — as of last saved chapter</span>
+                  <span class="help-tip"><button type="button" class="help-btn" aria-label="About character evolution">?</button><span class="help-pop" role="tooltip"><strong>Character evolution</strong>Who they are <em>now</em> after the latest saved chapter. Preferred over baseline Cast personality in Beat-plan and Write packs. Does not overwrite Cast sheets unless you choose.</span></span>
                 </div>
-                <div class="field field-rich" data-rich>
-                  <div class="field-label-row">
-                    <div class="lbl"><label for="f_rolling_notes">Rolling notes</label>
-                      <span class="help-tip"><button type="button" class="help-btn" aria-label="About rolling notes">?</button><span class="help-pop" role="tooltip"><strong>Rolling notes</strong>Living continuity — open questions, promises, and facts the draft must not contradict.</span></span>
-                    </div>
-                    <div class="field-actions">
-                      <div class="rich-toolbar" aria-label="Formatting">
-                        <button type="button" class="tool" data-fmt="bold" title="Bold">B</button>
-                        <button type="button" class="tool" data-fmt="italic" title="Italic">I</button>
-                        <button type="button" class="tool" data-fmt="ul" title="Bullet list">•</button>
-                        <button type="button" class="tool" data-fmt="ol" title="Numbered list">1.</button>
-                      </div>
-                      <button type="button" class="expand-chip" data-expand="Rolling notes">Expand</button>
-                    </div>
-                  </div>
-                  <div class="rich-wrap">
-                    <textarea id="f_rolling_notes" class="field-input rich" rows="10" data-expand-src data-autogrow spellcheck="true"></textarea>
-                  </div>
-                </div>
-                <h3 style="margin:1.25rem 0 0.35rem;font-family:var(--font-prose);font-size:1.05rem">Chapter summaries</h3>
-                <p class="note" style="margin:0 0 0.5rem">Autosave as you edit. Regenerate asks the AI for a fresh pass without changing Manuscript prose.</p>
-                <div id="summaryList"></div>
+                <p class="note" id="evoAsOf" style="margin:0 0 0.75rem">No saved chapter yet.</p>
+                <div id="evoList"></div>
+                <p class="note" style="margin-top:0.75rem">Baseline personality &amp; relationships stay on Cast.</p>
               </div>
             </div>
 
@@ -618,27 +587,67 @@
               <div class="work-head"><h2>Settings</h2></div>
               <div class="panel" style="max-width:28rem">
                 <div class="field">
+                  <label for="s_ui_theme">Appearance</label>
+                  <select id="s_ui_theme" class="field-input">
+                    <option value="system">System</option>
+                    <option value="light">Light</option>
+                    <option value="dark">Dark</option>
+                  </select>
+                  <p class="note">Applies to this browser. System follows your OS preference.</p>
+                </div>
+                <div class="field">
                   <label for="s_ollama_url">Ollama base URL</label>
                   <input id="s_ollama_url" class="field-input" />
                 </div>
                 <div class="field">
-                  <label for="s_ollama_model">Model</label>
-                  <input id="s_ollama_model" class="field-input" />
+                  <div class="lbl">
+                    <label for="s_ollama_model">Model</label>
+                    <span class="help-tip"><button type="button" class="help-btn" aria-label="About model list">?</button><span class="help-pop" role="tooltip"><strong>Model</strong>Pulled from Ollama’s installed models at the base URL above. Switch tags to try speed vs quality, then Save. Refresh after <code>ollama pull</code>.</span></span>
+                  </div>
+                  <div style="display:flex;gap:0.4rem;align-items:stretch">
+                    <select id="s_ollama_model" class="field-input" style="flex:1"></select>
+                    <button type="button" class="btn" id="btnRefreshModels" title="Reload model list from Ollama">Refresh</button>
+                  </div>
+                  <p class="note" id="s_ollama_model_hint" style="margin-top:0.35rem">Save after switching. Next AI job uses the new model (may cold-load).</p>
                 </div>
                 <div class="field">
                   <label for="s_tts_url">Kokoro TTS base URL</label>
                   <input id="s_tts_url" class="field-input" placeholder="http://192.168.1.29:8880" />
                 </div>
-                <label class="note" style="display:flex;gap:0.5rem;align-items:center;margin:0.75rem 0">
-                  <input type="checkbox" id="s_ollama_think" />
-                  Enable model thinking (slower)
-                </label>
                 <div class="field">
-                  <label for="s_idle">Idle lock</label>
-                  <input id="s_idle" class="field-input" disabled />
+                  <div class="lbl">
+                    <label for="s_draft_self_review">Self-review segments</label>
+                    <span class="help-tip"><button type="button" class="help-btn" aria-label="About self-review">?</button><span class="help-pop" role="tooltip"><strong>Self-review</strong>When on, after Draft with AI / Keep going the model runs a second pass for prop continuity, physical sense, and natural dialogue. Slower. Does not run on Intake/Cast/Outline, Summarize, or selection rewrite.</span></span>
+                  </div>
+                  <label class="note" style="display:flex;gap:0.5rem;align-items:center;margin:0.35rem 0 0">
+                    <input type="checkbox" id="s_draft_self_review" />
+                    Enable self-review after drafting a segment (slower)
+                  </label>
+                </div>
+                <div class="field">
+                  <div class="lbl">
+                    <label for="s_ollama_think">Model thinking</label>
+                    <span class="help-tip"><button type="button" class="help-btn" aria-label="About model thinking">?</button><span class="help-pop" role="tooltip"><strong>Model thinking</strong>App-global: sends <code>think: true/false</code> on every Ollama call. Only some models support it (e.g. certain Qwen “think” builds). Fiction GGUFs like Mag Mell / Rocinante usually need this <em>off</em> or Ollama returns HTTP 400. On = slower. Save to apply.</span></span>
+                  </div>
+                  <label class="note" style="display:flex;gap:0.5rem;align-items:center;margin:0.35rem 0 0">
+                    <input type="checkbox" id="s_ollama_think" />
+                    Enable thinking (slower; all AI jobs)
+                  </label>
+                </div>
+                <div class="field">
+                  <div class="lbl">
+                    <label for="s_idle_enabled">Idle auto-lock</label>
+                    <span class="help-tip"><button type="button" class="help-btn" aria-label="About idle auto-lock">?</button><span class="help-pop" role="tooltip"><strong>Idle auto-lock</strong>App-global. When on, an unlocked story locks after this many minutes without activity (warning a couple minutes earlier). When off, sessions stay open until you Lock. Manual Lock always works.</span></span>
+                  </div>
+                  <label class="note" style="display:flex;gap:0.5rem;align-items:center;margin:0.35rem 0 0.55rem">
+                    <input type="checkbox" id="s_idle_enabled" />
+                    Enable idle auto-lock
+                  </label>
+                  <label for="s_idle_minutes">Lock after (minutes)</label>
+                  <input id="s_idle_minutes" class="field-input" type="number" min="1" max="1440" step="1" />
                 </div>
                 <div style="display:flex;gap:0.5rem;flex-wrap:wrap;margin-top:0.75rem;align-items:center">
-                  <button type="button" class="btn primary" id="btnSaveSettings">Save connection</button>
+                  <button type="button" class="btn primary" id="btnSaveSettings">Save</button>
                   <button type="button" class="btn" id="btnPingOllama">Test Ollama</button>
                   <button type="button" class="btn" id="btnPingTts">Test TTS</button>
                   <span class="note" id="settingsMsg"></span>
@@ -662,6 +671,111 @@
     </div>
   </div>
 
+  <div id="copyModal" class="layer hidden">
+    <div class="modal" role="dialog" aria-labelledby="copyTitle" style="max-width:28rem">
+      <h2 id="copyTitle">Copy story</h2>
+      <p class="note">Creates a <strong>new</strong> encrypted story with Intake, Cast, Outline, and chapter beats. Chat and AI log are never copied. Choose any prose extras below.</p>
+      <div class="field" id="copySourcePwWrap">
+        <label for="copySourcePw">Password for this story</label>
+        <input id="copySourcePw" class="field-input" type="password" autocomplete="current-password" />
+      </div>
+      <div class="field">
+        <label class="check-row">
+          <input type="checkbox" id="copyNoPassword" />
+          New copy: no password (one-click open)
+        </label>
+      </div>
+      <div id="copyPwFields">
+        <div class="field">
+          <label for="copyPw">Password for the new copy (min 8)</label>
+          <input id="copyPw" class="field-input" type="password" autocomplete="new-password" />
+        </div>
+        <div class="field">
+          <label for="copyPw2">Confirm password</label>
+          <input id="copyPw2" class="field-input" type="password" autocomplete="new-password" />
+        </div>
+      </div>
+      <div class="field">
+        <label class="check-row">
+          <input type="checkbox" id="copyNotes" checked />
+          Include rolling continuity notes
+        </label>
+      </div>
+      <div class="field">
+        <span class="muted" style="display:block;margin-bottom:0.35rem">Also copy</span>
+        <label class="check-row">
+          <input type="checkbox" id="copyDrafts" />
+          Chapter drafts
+        </label>
+        <label class="check-row">
+          <input type="checkbox" id="copyOfficial" />
+          Saved / official manuscript
+        </label>
+        <label class="check-row">
+          <input type="checkbox" id="copyVersions" />
+          Versions / revisions
+        </label>
+      </div>
+      <p id="copyErr" class="error-text hidden" role="alert"></p>
+      <div class="actions">
+        <button type="button" class="btn primary" id="btnCopyGo">Create copy &amp; open</button>
+        <button type="button" class="btn" id="btnCopyCancel">Cancel</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="exportModal" class="layer hidden">
+    <div class="modal" role="dialog" aria-labelledby="exportTitle">
+      <h2 id="exportTitle">Export full story</h2>
+      <p class="note">Downloads the official manuscript (all chapters in outline order) as plaintext on this device. Draft-only text is not included.</p>
+      <div class="actions" style="flex-direction:column;align-items:stretch;gap:0.45rem">
+        <button type="button" class="btn primary" id="btnExportTxt" data-export="txt">Text (.txt)</button>
+        <button type="button" class="btn" id="btnExportPdf" data-export="pdf">PDF (.pdf)</button>
+        <button type="button" class="btn" id="btnExportMdChoice" data-export="md">Markdown (.md)</button>
+        <button type="button" class="btn ghost" id="btnExportCancel">Cancel</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="rewriteSelectionModal" class="layer hidden">
+    <div class="modal" role="dialog" aria-labelledby="rewriteSelTitle">
+      <h2 id="rewriteSelTitle">Rewrite selection</h2>
+      <p class="note">The AI reads a few paragraphs before and after for continuity, but only rewrites the selected text.</p>
+      <div class="field">
+        <label for="rewriteSelFeedback">What should change?</label>
+        <textarea id="rewriteSelFeedback" class="field-input" rows="3" placeholder="e.g. Fix prop continuity; make the dive physically clear; natural dialogue"></textarea>
+      </div>
+      <div class="field">
+        <label>Selected</label>
+        <pre id="rewriteSelQuote" class="rewrite-sel-quote"></pre>
+      </div>
+      <div class="actions">
+        <button type="button" class="btn primary" id="btnRewriteSelGo">Rewrite</button>
+        <button type="button" class="btn" id="btnRewriteSelCancel">Cancel</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="continueDirectionModal" class="layer hidden">
+    <div class="modal" role="dialog" aria-labelledby="continueDirTitle">
+      <h2 id="continueDirTitle">Keep going</h2>
+      <p class="note">Continues from the end of this beat’s prose (new paragraph). Optional direction steers how it continues — leave blank for a plain continue.</p>
+      <div id="continueDirNotesWrap" class="panel hidden" style="margin:0 0 0.75rem;padding:0.65rem 0.75rem">
+        <strong style="font-size:0.84rem">Beat notes</strong>
+        <p class="note" style="margin:0.2rem 0 0.35rem">Your fine points for this beat — not sent automatically. Paste into the direction box if you want the AI to use them.</p>
+        <pre id="continueDirNotes" style="margin:0;white-space:pre-wrap;font-family:var(--font-prose);font-size:0.88rem;max-height:8rem;overflow:auto"></pre>
+      </div>
+      <div class="field">
+        <label for="continueDirFeedback">How should it continue? <span class="note">(optional)</span></label>
+        <textarea id="continueDirFeedback" class="field-input" rows="4" placeholder="e.g. Wrap the scene so she leaves with the key; set up the next chapter’s arrival at the docks"></textarea>
+      </div>
+      <div class="actions">
+        <button type="button" class="btn primary" id="btnContinueDirGo">Keep going</button>
+        <button type="button" class="btn" id="btnContinueDirCancel">Cancel</button>
+      </div>
+    </div>
+  </div>
+
   <div id="versionsModal" class="layer hidden">
     <div class="modal wide" role="dialog">
       <h2>Older versions</h2>
@@ -670,7 +784,7 @@
         <div>
           <pre id="versionPreview" style="white-space:pre-wrap;max-height:50vh;overflow:auto;background:var(--paper-2);padding:0.7rem;border-radius:8px;margin:0;font-family:var(--font-prose)"></pre>
           <div class="actions">
-            <button type="button" class="btn primary" id="btnRestoreVersion" disabled>Restore into draft</button>
+            <button type="button" class="btn primary" id="btnRestoreVersion" disabled>Restore into segment</button>
             <button type="button" class="btn" id="btnCloseVersions">Close</button>
           </div>
         </div>
@@ -683,12 +797,9 @@
       <h2>Add existing chapter</h2>
       <div class="field"><label for="importTitle">Title</label><input id="importTitle" class="field-input" /></div>
       <div class="field"><label for="importAfter">Insert after chapter # (blank = end)</label><input id="importAfter" class="field-input" type="number" min="0" /></div>
-      <div class="grid2">
-        <div class="field"><label for="importPov">POV <span class="note">(optional)</span></label><input id="importPov" class="field-input" /></div>
-        <div class="field"><label for="importPurpose">Purpose <span class="note">(optional)</span></label><input id="importPurpose" class="field-input" /></div>
-      </div>
-      <div class="field"><label for="importTurn">Turn <span class="note">(optional)</span></label><input id="importTurn" class="field-input" /></div>
-      <div class="field"><label for="importProse">Prose</label><textarea id="importProse" class="field-input" rows="12" spellcheck="true"></textarea></div>
+      <div class="field"><label for="importPurpose">Purpose <span class="note">(optional)</span></label><input id="importPurpose" class="field-input" /></div>
+      <div class="field"><label for="importSummary">Chapter summary <span class="note">(optional)</span></label><textarea id="importSummary" class="field-input" rows="3" spellcheck="true"></textarea></div>
+      <div class="field"><label for="importProse">Prose (assembled / official)</label><textarea id="importProse" class="field-input" rows="12" spellcheck="true"></textarea></div>
       <div class="actions">
         <button type="button" class="btn primary" id="btnImportSave">Save into Manuscript</button>
         <button type="button" class="btn" id="btnImportCancel">Cancel</button>
@@ -698,10 +809,11 @@
 
   <div id="pasteModal" class="layer hidden">
     <div class="modal wide" role="dialog">
-      <h2>Paste draft</h2>
-      <textarea id="pasteProse" class="field-input" rows="12"></textarea>
+      <h2>Paste my writing</h2>
+      <p class="note">Replaces the current beat’s segment prose.</p>
+      <textarea id="pasteProse" class="field-input" rows="12" spellcheck="true"></textarea>
       <div class="actions">
-        <button type="button" class="btn primary" id="btnPasteSave">Replace draft</button>
+        <button type="button" class="btn primary" id="btnPasteSave">Replace segment</button>
         <button type="button" class="btn" id="btnPasteCancel">Cancel</button>
       </div>
     </div>
@@ -724,6 +836,20 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=20261215p4b"></script>
+  <!-- Phone shell (hidden on desktop via CSS) -->
+  <nav class="m-tabbar" id="mTabbar" aria-label="Primary">
+    <button type="button" data-tab="intake"><span class="ico" aria-hidden="true">◇</span>Intake</button>
+    <button type="button" data-tab="cast"><span class="ico" aria-hidden="true">◎</span>Cast</button>
+    <button type="button" data-tab="outline"><span class="ico" aria-hidden="true">≡</span>Outline</button>
+    <button type="button" data-tab="manuscript"><span class="ico" aria-hidden="true">¶</span>Manuscript</button>
+    <button type="button" id="mBtnMore"><span class="ico" aria-hidden="true">···</span>More</button>
+  </nav>
+  <button type="button" class="m-chat-chip" id="mChatChip" aria-label="Open AI chat">
+    <span class="chip-scope">Scope: <strong id="mChipScope">Intake</strong></span>
+    <span class="chip-ico" aria-hidden="true">◇</span>
+    Chat
+  </button>
+
+  <script src="/static/app.js?v=20261222a"></script>
 </body>
 </html>

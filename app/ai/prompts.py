@@ -1,94 +1,172 @@
-"""System prompt templates per job_type (phase-0/jobs-and-prompts.md)."""
+"""System prompt templates per job_type (segment / beat-first workflow)."""
 
 from __future__ import annotations
 
 SHARED_PREAMBLE = """You are the Story Builder assistant for one unlocked local story.
 Fields in the app are the source of truth. You propose; the user Applies.
 Stay in scope for this job. Do not claim you wrote the database.
-Honor rating and hard-nos when present in the pack."""
+Honor rating when present in the pack."""
 
-DEFAULT_STYLE = """VOICE (literary, readable):
-Write like a literary novelist, not a synopsis or screenplay. Vivid AND easy to follow on first read.
+DEFAULT_STYLE = """VOICE (concrete, readable):
+Write vivid scene prose that is easy to follow on first read — not synopsis, screenplay, or abstract mood essay.
+Every sentence must be imaginable as a real continuous moment — bodies, objects, and space stay consistent.
 
 CLARITY (non-negotiable):
-- Ground every paragraph: who is present, where they are, what they are doing.
+- Ground every paragraph: who is present, where they are, what they are doing / touching / saying.
 - Clear cause → effect; show what triggers each change.
-- Complete natural English (articles, conjunctions, prepositions). No telegram narration unless dialogue.
-- Prefer specific nouns/verbs over abstract nouns.
-- One strong image beats three vague metaphors.
+- Complete natural English. Prefer specific nouns/verbs over abstractions.
+- One strong concrete image beats three vague metaphors.
+
+PROP & BODY CONTINUITY (non-negotiable):
+- Track what each person is wearing and holding.
+- Clothes come off or go on in a clear order; hands have at most what they can hold.
+
+PHYSICAL SENSE (non-negotiable):
+- Actions must be possible in the space. Show the steps so the reader can follow.
+- If a gesture is unclear, write a simpler clear action instead.
+
+DIALOGUE:
+- People speak in natural phrases. Avoid staccato 1–2 word ping-pong as the default.
+- Dialogue should sound like talk between these people.
 
 CRAFT:
-- Sensory and concrete
-- Specific images over abstractions
-- Varied sentence rhythm — full sentences in narration
-- Subtext in gesture, silence, what is not said
-- Fresh metaphors; avoid clichés
-- Reveal world through action and noticed detail; orient the reader before pure atmosphere
-- Interiority tied to the moment
+- Sensory-first; short paragraphs OK; dialogue-forward when the scene is people talking
+- Orient in space before atmosphere; interiority tied to the moment
 
 Ban:
-- Bullet-y summary tone, "Meanwhile,", "little did they know", AI-ish symmetry
-- Explaining the theme out loud, prophecy voice, floating abstractions without a scene"""
+- Telegram / synopsis / screenplay voice
+- Explaining the theme out loud
+- Prop teleportation and physically incoherent choreography"""
 
 JOB_ADDENDA: dict[str, str] = {
     "intake_chat": (
-        "Help fill Intake essentials (logline spine, genre, tone, POV, tense, rating, "
-        "setting, must/hard nos). Propose clear field updates the user can Apply."
+        "INTAKE FORM — exactly four fields exist in this app:\n"
+        "1) working_title\n2) logline\n3) tone\n4) rating (pg | pg13 | r | explicit)\n"
+        "Help the user fill only these. "
+        "When proposing updates, name only these four. "
+        "Do not invent additional Intake checklist items or a longer field kit. "
+        "Extra story color the user mentions belongs inside logline or tone."
     ),
     "intake_extract": (
-        "Return ONLY JSON matching schema IntakePatch for the Intake essentials. "
-        "Omit keys you are not changing. No markdown fences."
+        "Return ONLY JSON matching schema IntakePatch. "
+        "Keys allowed: working_title, logline, tone, rating. "
+        "rating MUST be exactly one of: pg, pg13, r, explicit (lowercase only; never 'R' or 'PG-13'). "
+        "Omit keys you are not changing. No other keys. No markdown fences."
     ),
     "cast_chat": (
-        "Add/refine cast members. Prefer about 3–6 people. When the cast is empty, propose "
-        "every distinct person from the conversation (e.g. Jimmy and the alien). "
-        "Propose sheet updates for Apply."
+        "Add/refine cast members. Prefer about 3–6 people. "
+        "Fields per person: name, nicknames, role, personality, relationships. "
+        "Chat in normal prose — NEVER output CastPatch JSON, code fences, or a full cast dump. "
+        "If the user introduces ONE new person, discuss/propose only that person "
+        "(name + the sheet fields). Do not rewrite the whole existing cast. "
+        "When proposing several new people, list each separately. "
+        "Remind the user to press Apply when they want the form updated."
     ),
     "cast_extract": (
-        "Return ONLY JSON matching schema CastPatch: {\"characters\":[...]} with one op per person. "
-        "Use op \"insert\" for new people (required when the cast list is empty). "
-        "Use op \"update\" with character_id for an existing sheet. "
-        "Include every distinct person discussed (not only the selected sheet). "
-        "No markdown fences."
+        "Return ONLY a complete JSON object matching schema CastPatch. "
+        "Required shape: {\"characters\":[{\"op\":\"insert\",\"name\":...,...}]}. "
+        "Never return a bare person object without the characters array wrapper. "
+        "DELTA ONLY: include ONLY people who are new or whose sheets are being changed in this conversation. "
+        "If the user added one new person, return exactly one op \"insert\" for that person. "
+        "Do NOT re-emit unchanged existing cast members (no bulk re-insert of the whole cast). "
+        "Use op \"insert\" for new people. Use op \"update\" with character_id for an existing sheet. "
+        "ONE array entry per person. Never combine multiple people into one item. "
+        "Fields: name, nicknames, role, personality, relationships. "
+        "Finish the entire JSON — do not truncate. No markdown fences."
     ),
     "outline_chat": (
-        "Shape the ordered chapter list (purpose + turn). Order is story order. "
-        "Propose chapter row updates for Apply."
+        "Shape the ordered chapter list (title, purpose, chapter summary as plan/intent). "
+        "Order is story order. When the user settles on N chapters, keep a clear numbered "
+        "list of all N in your replies so Apply can capture every row. "
+        "When revising an existing outline: propose changes to specific chapters; "
+        "never suggest deleting a chapter that already has writing (Saved or segment prose). "
+        "Prefer rewriting purpose/summary of unstarted chapters, or inserting new empty rows."
     ),
     "outline_extract": (
-        "Return ONLY JSON matching schema OutlinePatch (list of chapter ops). "
+        "Return ONLY JSON matching schema OutlinePatch. "
+        "NEVER include delete ops — OutlinePatch cannot delete chapters. "
+        "Empty outline / first build: use op \"insert\" for every settled chapter "
+        "(title, purpose, summary); if the thread agreed on N chapters, include all N inserts. "
+        "Revising an existing outline: use op \"update\" WITH chapter_id for rows you are "
+        "changing; use op \"insert\" (optional after_chapter_id) only for brand-new chapters. "
+        "Do NOT re-insert chapters that already exist. Never use update without chapter_id. "
         "No markdown fences."
     ),
-    "chapter_plan_chat": (
-        "Propose a grounded scene card and 3–7 concrete event beats — not prose."
+    "beat_plan_chat": (
+        "Propose an ordered list of beats for THIS chapter. "
+        "PRIMARY FUEL: chapter_setup in the pack (the writer's saved chapter brief). "
+        "Also use chapter summary/purpose and character evolution / rolling notes when present. "
+        "When the writer asks to draft beats, derive them from chapter_setup — do not wait "
+        "for them to re-paste that brief into chat. "
+        "When beats already exist in the pack, PRESERVE them — especially any with writing. "
+        "To add beats, propose the full updated ordered list including the existing ones "
+        "(do not drop beats the writer already drafted). "
+        "FORMAT EACH BEAT IN YOUR REPLY LIKE THIS (required):\n"
+        "### N. <short label>\n"
+        "Brief:\n"
+        "- <concrete must-happen detail from chapter_setup / chat>\n"
+        "- <more details>\n"
+        "(Use as many bullets as needed — typically 4–10 when setup/chat has detail.)\n"
+        "FORBIDDEN: a one-sentence brief when chapter_setup or the writer already provided "
+        "specifics for that beat. Put those specifics under Brief. "
+        "Draft never sees this chat and never sees notes — only the Brief field after Apply. "
+        "Optional Notes: Keep-going reminders only."
     ),
-    "chapter_plan_extract": (
-        "Return ONLY JSON matching schema ChapterPlan (place, goal, obstacle, beats[]). "
-        "No markdown fences."
+    "beat_plan_extract": (
+        "Return ONLY JSON matching schema BeatPlan: "
+        "{\"beats\":[{\"beat_id\"?,\"label\",\"brief\",\"notes\"?},...]}. "
+        "Ordered reading order. "
+        "PRIMARY FUEL: chapter_setup in the pack (plus chat refinements). "
+        "EXISTING BEATS: include beat_id from the pack's beat list for every beat you are "
+        "keeping or revising. NEVER omit a beat that already has segment writing — "
+        "Apply must not wipe drafted segments. "
+        "NEW BEATS: omit beat_id (insert). When adding beats, return the full ordered list "
+        "(existing with beat_id + new inserts), not only the new ones. "
+        "CRITICAL: Draft never sees this chat and never sees notes — only label + brief. "
+        "For each beat, brief MUST fold concrete details from chapter_setup and the "
+        "conversation (who/where/doing, props, emotional turn, constraints, must-include). "
+        "brief should usually be multi-line / bulleted — NOT a single vague sentence. "
+        "notes = optional Keep-going reminders only (omit if none). No markdown fences."
     ),
-    "chapter_draft": (
-        "Write readable literary prose from the scene card and beats in the pack. "
-        "Dramatize; do not summarize. Ground who/where/doing."
+    "write_segment": (
+        "Write readable literary prose for THIS beat only, using the beat brief and prior "
+        "segment summaries (not prior prose). Dramatize the brief fully — it may be multi-sentence "
+        "or bulleted; honor every concrete detail in it. Do not summarize the brief away. "
+        "Ground who/where/doing. Prefer clear ordinary motion over flashy impossible action. "
+        "Do not invent from writer notes — those are not in this pack."
     ),
-    "chapter_continue": (
-        "Continue from the end of the current draft. Do not restart the chapter. Same voice."
+    "write_segment_continue": (
+        "Continue from the end of the current segment prose for THIS beat only. "
+        "Do not restart the beat. Preserve wardrobe/props and physical continuity. "
+        "Stay faithful to the beat brief. "
+        "Follow the user's direction message if provided."
     ),
-    "chapter_revise_chat": (
-        "Discuss revision of the current draft. Propose concrete changes for Apply revision."
+    "write_segment_revise": (
+        "Revise THIS beat's segment prose per the user feedback. "
+        "Stay faithful to the beat brief. "
+        "Return the full revised segment prose only."
     ),
-    "chapter_revise": (
-        "Revise the current draft per the user feedback. Keep continuity with the pack. "
-        "Return the full revised draft prose."
+    "write_segment_review": (
+        "Review the current segment prose in the pack for fidelity to the beat brief, "
+        "prop continuity, physical coherence, and natural dialogue. "
+        "Return the FULL corrected segment prose only — no preamble or critique."
     ),
-    "continuity_chat": (
-        "Maintain short factual rolling notes. Propose edits; do not rewrite manuscript prose."
+    "write_selection_rewrite": (
+        "The user message contains BEFORE context, SELECTED passage, AFTER context, and FEEDBACK. "
+        "Rewrite ONLY the SELECTED passage. Return only the replacement text."
     ),
-    "continuity_notes_extract": (
-        "Return ONLY JSON matching schema RollingNotesPatch. No markdown fences."
+    "segment_summary": (
+        "Return ONLY JSON matching schema SegmentSummaryResult with a short summary of THIS segment. "
+        "Capture what happened and state changes that later beats need. No prose dump."
     ),
-    "chapter_summary": (
-        "Return short summary bullets for the official chapter text as JSON ChapterSummaryResult. "
-        "Do not return full chapter prose. Optional rolling_notes_delta only."
+    "continuity_update": (
+        "After Save Chapter: return ONLY JSON ContinuityUpdate with updated rolling_notes "
+        "and character_evolution entries (as of end of this chapter) for each cast member. "
+        "Factual; no manuscript rewrite."
+    ),
+    "refresh_chapter_summary": (
+        "Return ONLY JSON matching schema ChapterSummaryRefresh with an updated chapter summary "
+        "that reflects the assembled segment prose (what was actually written)."
     ),
 }
 
@@ -98,34 +176,19 @@ JSON_SCHEMAS: dict[str, dict] = {
         "properties": {
             "working_title": {"type": "string"},
             "logline": {"type": "string"},
-            "genre": {"type": "string"},
             "tone": {"type": "string"},
-            "pov": {"type": "string"},
-            "tense": {"type": "string", "enum": ["past", "present", "mixed"]},
             "rating": {"type": "string", "enum": ["pg", "pg13", "r", "explicit"]},
-            "setting": {"type": "string"},
-            "must_haves": {"type": "string"},
-            "hard_nos": {"type": "string"},
-            "themes": {"type": "string"},
-            "ending_intention": {"type": "string"},
-            "comps": {"type": "string"},
-            "style_notes": {"type": "string"},
         },
         "additionalProperties": False,
     },
     "CastSheetPatch": {
         "type": "object",
         "properties": {
+            "character_id": {"type": "string"},
             "name": {"type": "string"},
+            "nicknames": {"type": "string"},
             "role": {"type": "string"},
-            "goal": {"type": "string"},
-            "pressure": {"type": "string"},
-            "voice": {"type": "string"},
-            "pov_eligible": {"type": "boolean"},
-            "whos_who": {"type": "string"},
-            "appearance": {"type": "string"},
-            "secret": {"type": "string"},
-            "arc": {"type": "string"},
+            "personality": {"type": "string"},
             "relationships": {"type": "string"},
         },
         "additionalProperties": False,
@@ -141,15 +204,9 @@ JSON_SCHEMAS: dict[str, dict] = {
                         "op": {"type": "string", "enum": ["update", "insert"]},
                         "character_id": {"type": "string"},
                         "name": {"type": "string"},
+                        "nicknames": {"type": "string"},
                         "role": {"type": "string"},
-                        "goal": {"type": "string"},
-                        "pressure": {"type": "string"},
-                        "voice": {"type": "string"},
-                        "pov_eligible": {"type": "boolean"},
-                        "whos_who": {"type": "string"},
-                        "appearance": {"type": "string"},
-                        "secret": {"type": "string"},
-                        "arc": {"type": "string"},
+                        "personality": {"type": "string"},
                         "relationships": {"type": "string"},
                     },
                     "required": ["op"],
@@ -172,13 +229,9 @@ JSON_SCHEMAS: dict[str, dict] = {
                         "chapter_id": {"type": "string"},
                         "after_chapter_id": {"type": "string"},
                         "title": {"type": "string"},
-                        "pov": {"type": "string"},
                         "purpose": {"type": "string"},
-                        "turn": {"type": "string"},
-                        "hook": {"type": "string"},
-                        "subplot_tags": {"type": "string"},
+                        "summary": {"type": "string"},
                     },
-                    "required": ["op"],
                     "additionalProperties": False,
                 },
             }
@@ -186,35 +239,63 @@ JSON_SCHEMAS: dict[str, dict] = {
         "required": ["chapters"],
         "additionalProperties": False,
     },
-    "ChapterPlan": {
+    "BeatPlan": {
         "type": "object",
         "properties": {
-            "place": {"type": "string"},
-            "goal": {"type": "string"},
-            "obstacle": {"type": "string"},
-            "pov": {"type": "string"},
-            "time": {"type": "string"},
-            "beats": {"type": "array", "items": {"type": "string"}},
+            "beats": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "label": {"type": "string"},
+                        "brief": {"type": "string"},
+                        "notes": {"type": "string"},
+                        "beat_id": {"type": "string"},
+                    },
+                    "required": ["label", "brief"],
+                    "additionalProperties": False,
+                },
+            }
         },
-        "required": ["place", "goal", "obstacle", "beats"],
+        "required": ["beats"],
         "additionalProperties": False,
     },
-    "RollingNotesPatch": {
+    "SegmentSummaryResult": {
+        "type": "object",
+        "properties": {
+            "summary": {"type": "string"},
+        },
+        "required": ["summary"],
+        "additionalProperties": False,
+    },
+    "ContinuityUpdate": {
         "type": "object",
         "properties": {
             "rolling_notes": {"type": "string"},
             "mode": {"type": "string", "enum": ["replace", "append"]},
+            "character_evolution": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "character_id": {"type": "string"},
+                        "name": {"type": "string"},
+                        "evolution": {"type": "string"},
+                    },
+                    "required": ["evolution"],
+                    "additionalProperties": False,
+                },
+            },
         },
-        "required": ["rolling_notes"],
+        "required": ["rolling_notes", "character_evolution"],
         "additionalProperties": False,
     },
-    "ChapterSummaryResult": {
+    "ChapterSummaryRefresh": {
         "type": "object",
         "properties": {
-            "summary_bullets": {"type": "array", "items": {"type": "string"}},
-            "rolling_notes_delta": {"type": "string"},
+            "summary": {"type": "string"},
         },
-        "required": ["summary_bullets"],
+        "required": ["summary"],
         "additionalProperties": False,
     },
 }
@@ -223,18 +304,24 @@ SCHEMA_FOR_JOB = {
     "intake_extract": "IntakePatch",
     "cast_extract": "CastPatch",
     "outline_extract": "OutlinePatch",
-    "chapter_plan_extract": "ChapterPlan",
-    "continuity_notes_extract": "RollingNotesPatch",
-    "chapter_summary": "ChapterSummaryResult",
+    "beat_plan_extract": "BeatPlan",
+    "segment_summary": "SegmentSummaryResult",
+    "continuity_update": "ContinuityUpdate",
+    "refresh_chapter_summary": "ChapterSummaryRefresh",
 }
 
 
-def system_prompt(job_type: str, *, include_style: bool = False, style_notes: str | None = None) -> str:
+def system_prompt(
+    job_type: str, *, include_style: bool = False, style_notes: str | None = None
+) -> str:
     parts = [SHARED_PREAMBLE, JOB_ADDENDA.get(job_type, "Stay in scope.")]
     if include_style:
         parts.append(DEFAULT_STYLE)
-        if style_notes:
-            parts.append("Extra style notes:\n" + style_notes)
+        notes = (style_notes or "").strip()
+        if notes:
+            parts.append(
+                "STORY STYLE NOTES (mandatory — override VOICE on conflict):\n" + notes
+            )
     schema_name = SCHEMA_FOR_JOB.get(job_type)
     if schema_name:
         import json

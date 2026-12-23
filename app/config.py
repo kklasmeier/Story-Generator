@@ -48,6 +48,10 @@ RESERVE_STRUCTURE = 2048
 RESERVE_DRAFT = 4096
 HISTORY_T_DEFAULT = 12
 HISTORY_T_CHAPTER = 16
+# Outline planning of many chapters needs a long thread for Apply/extract.
+HISTORY_T_OUTLINE = 64
+# Beat-plan chat → Apply must keep enough thread to fold details into briefs.
+HISTORY_T_BEAT_PLAN = 40
 METER_WARN = 0.70
 METER_CRITICAL = 0.90
 
@@ -58,7 +62,7 @@ ARGON2_PARALLELISM = 2
 ARGON2_HASH_LEN = 32
 
 CRYPTO_VERSION = 1
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2  # segment / beat-first cutover (greenfield wipe)
 
 HOST = os.environ.get("STORY_HOST", "0.0.0.0")
 PORT = int(os.environ.get("STORY_PORT", "8765"))

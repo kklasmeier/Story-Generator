@@ -1,0 +1,633 @@
+/* Story Builder — phone shell (approved ui-mocks/mobile). Desktop ≥901px unchanged. */
+:root {
+  --m-tabbar-h: 3.55rem;
+  --m-chatchip-h: 2.85rem;
+  --m-safe-b: env(safe-area-inset-bottom, 0px);
+}
+
+@media (max-width: 900px) {
+  .app-wrap {
+    margin: 0;
+    max-width: none;
+    padding: 0;
+  }
+  .frame {
+    min-height: 100vh;
+    min-height: 100dvh;
+    border-radius: 0;
+    border: 0;
+    box-shadow: none;
+  }
+
+  /* Vault screens (list / create / unlock): body overflow:hidden + fixed 100vh
+     clips the New story form on short phones. Let the page scroll naturally;
+     keep the locked-height shell only while a story is unlocked. */
+  html:has(body:not(.m-unlocked)),
+  body:not(.m-unlocked) {
+    height: auto;
+    min-height: 100%;
+    overflow-x: hidden;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+  body:not(.m-unlocked) .app-wrap {
+    height: auto;
+    max-height: none;
+    min-height: 100dvh;
+  }
+  body:not(.m-unlocked) .frame {
+    overflow: visible;
+    height: auto;
+    flex: 1 0 auto;
+    min-height: 100dvh !important;
+  }
+  body:not(.m-unlocked) #viewList.active,
+  body:not(.m-unlocked) #viewCreate.active,
+  body:not(.m-unlocked) #viewUnlock.active {
+    overflow: visible;
+    flex: 0 0 auto;
+    min-height: auto;
+    padding-bottom: calc(1.25rem + var(--m-safe-b));
+  }
+
+  /* Compact unlocked chrome — primary nav moves to bottom tabs.
+     Do NOT display:none the whole .shell-nav: #moreMenu lives there and
+     mBtnMore (tab bar ···) toggles it as a fixed sheet. */
+  #chromeUnlocked .shell-nav {
+    display: block;
+    margin: 0;
+    padding: 0;
+    height: 0;
+    overflow: visible;
+    border: 0;
+  }
+  #chromeUnlocked .shell-nav > .nav-link,
+  #chromeUnlocked .shell-nav > .sep,
+  #chromeUnlocked #btnMore {
+    display: none !important;
+  }
+  #chromeUnlocked .more-wrap {
+    position: static;
+    display: block;
+    height: 0;
+    width: 0;
+    overflow: visible;
+  }
+  #chromeUnlocked .chrome-actions #btnLock,
+  #chromeUnlocked .chrome-actions #lockBadge {
+    display: none;
+  }
+  #chromeUnlocked .brand {
+    font-size: 1.05rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  #chromeUnlocked .crumb {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    display: flex;
+    align-items: center;
+    gap: 0;
+    min-height: 1.25rem;
+  }
+  #chromeUnlocked .crumb-back {
+    flex-shrink: 0;
+    padding: 0.15rem 0;
+    min-height: 2rem;
+    display: inline-flex;
+    align-items: center;
+  }
+  #chromeUnlocked .crumb-meta {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  /* Crumb is the chapter back control on phone; hide duplicate work-head backs */
+  body.m-chapter #tabChapter .work-head #btnBackOutline,
+  body.m-chapter #tabChapter .work-head #btnBackManuscript,
+  body.m-chapter #tabChapter .work-head #btnBackFullStory {
+    display: none !important;
+  }
+  #chromeUnlocked {
+    padding: 0.45rem 0.75rem;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  #chromeUnlocked .brand-block {
+    flex: 1;
+    min-width: 0;
+  }
+  #chromeUnlocked .chrome-actions {
+    width: auto;
+    flex-shrink: 0;
+    justify-content: flex-end;
+  }
+
+  /* Bottom tab bar — only while a story is unlocked */
+  .m-tabbar {
+    display: none;
+    grid-template-columns: repeat(5, 1fr);
+    position: fixed;
+    left: 0; right: 0; bottom: 0;
+    z-index: 40;
+    height: calc(var(--m-tabbar-h) + var(--m-safe-b));
+    padding: 0.2rem 0.25rem var(--m-safe-b);
+    background: var(--tabbar-bg);
+    backdrop-filter: blur(10px);
+    border-top: 1px solid var(--line);
+  }
+  .m-tabbar button {
+    border: 0;
+    background: transparent;
+    color: var(--muted);
+    font-size: 0.62rem;
+    font-weight: 500;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.1rem;
+    min-height: 2.85rem;
+    border-radius: 10px;
+  }
+  .m-tabbar button .ico {
+    font-size: 1rem;
+    line-height: 1;
+    color: var(--ink-soft);
+  }
+  .m-tabbar button.on {
+    color: var(--accent);
+    font-weight: 700;
+    background: var(--accent-soft);
+  }
+  .m-tabbar button.on .ico { color: var(--accent); }
+
+  body.m-unlocked .m-tabbar { display: grid; }
+  body.m-unlocked.m-chapter #mTabbar { display: none; }
+
+  /* Story workspace padding for tabbar + chip */
+  body.m-unlocked #viewStory {
+    padding-bottom: calc(var(--m-tabbar-h) + var(--m-chatchip-h) + 0.75rem);
+  }
+  body.m-unlocked.m-chapter #viewStory {
+    padding-bottom: calc(var(--m-chatchip-h) + 1.25rem);
+  }
+  body.m-unlocked.m-no-chat #viewStory {
+    padding-bottom: calc(var(--m-tabbar-h) + 0.75rem);
+  }
+  body.m-unlocked.m-chapter.m-no-chat #viewStory {
+    padding-bottom: 0.75rem;
+  }
+
+  /* Chat: form-first; sheet overlay */
+  .split {
+    grid-template-columns: 1fr !important;
+    display: flex !important;
+    flex-direction: column;
+    min-height: 0;
+    flex: 1;
+  }
+  .split .work {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+  .split .chat-panel {
+    position: fixed !important;
+    left: 0; right: 0; bottom: 0;
+    width: 100% !important;
+    max-width: none !important;
+    height: var(--m-chat-h, 70vh);
+    max-height: 92vh;
+    min-height: 14rem;
+    z-index: 55;
+    display: none !important;
+    flex-direction: column;
+    border-radius: 18px 18px 0 0;
+    border: 1px solid var(--line);
+    border-bottom: 0;
+    box-shadow: 0 -8px 32px var(--drawer-shadow, rgba(0, 0, 0, 0.25));
+    background: var(--surface-raised, #fff);
+  }
+  .split.chat-sheet-open .chat-panel {
+    display: flex !important;
+  }
+  .split.chat-off .chat-panel,
+  .split.chat-off .chat-scrim {
+    display: none !important;
+  }
+  .split .chat-scrim {
+    position: fixed !important;
+    inset: 0;
+    z-index: 50;
+    display: none;
+    background: var(--scrim-soft, rgba(0, 0, 0, 0.4));
+  }
+  .split.chat-sheet-open .chat-scrim {
+    display: block !important;
+  }
+  /* Override desktop drawer absolute at phone width */
+  .split.chat-drawer-open .chat-panel {
+    position: fixed !important;
+    left: 0; width: 100% !important;
+  }
+
+  .m-chat-grab {
+    display: block;
+    flex: 0 0 auto;
+    touch-action: none;
+    cursor: grab;
+    padding: 0.35rem 0.85rem 0.45rem;
+    border-bottom: 1px solid var(--line);
+    user-select: none;
+  }
+  .m-chat-grab .m-handle {
+    width: 2.6rem;
+    height: 0.32rem;
+    background: var(--muted);
+    border-radius: 999px;
+    margin: 0.1rem auto 0.4rem;
+  }
+  .m-chat-grab .chat-head {
+    border: 0;
+    padding: 0;
+  }
+  .m-sheet-hint {
+    display: block;
+    font-size: 0.65rem;
+    color: var(--muted);
+    margin-top: 0.1rem;
+    font-weight: 400;
+  }
+  .chat-panel > .chat-head.desktop-chat-head {
+    display: none;
+  }
+  .chat-compose {
+    flex: 0 0 auto;
+    padding: 0.55rem 0.75rem calc(0.65rem + var(--m-safe-b));
+    gap: 0.35rem;
+    box-shadow: 0 -6px 16px rgba(26, 36, 40, 0.04);
+  }
+  .compose-row {
+    flex-direction: column !important;
+    align-items: stretch;
+    gap: 0.35rem;
+  }
+  .compose-row .compose-input {
+    min-height: 3.1rem !important;
+    max-height: 7.5rem !important;
+  }
+  .compose-actions {
+    display: flex;
+    gap: 0.4rem;
+    align-items: stretch;
+  }
+  .compose-actions .btn {
+    flex: 1;
+    width: auto !important;
+    min-height: 2.6rem;
+  }
+  /* Idle status: one thin line. Expand only while AI is busy. */
+  .ai-status {
+    padding: 0.15rem 0;
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    min-height: 0;
+    font-size: 0.7rem;
+    gap: 0.3rem;
+  }
+  .ai-status:not(.busy) .ai-status-pulse,
+  .ai-status:not(.busy) #btnStop {
+    display: none;
+  }
+  .ai-status.busy {
+    padding: 0.35rem 0.5rem;
+    background: var(--extract-bg);
+    border: 1px solid var(--extract-border);
+    border-radius: 8px;
+  }
+  .ai-status.busy #btnStop { display: inline-flex; }
+  /* Pack meter only when headroom is tight — saves compose space */
+  .meter { display: none; }
+  .meter.warn,
+  .meter.critical {
+    display: flex;
+    font-size: 0.65rem;
+  }
+  .compose-hint { display: none; }
+
+  /* Chat chip */
+  .m-chat-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    position: fixed;
+    right: 0.75rem;
+    bottom: calc(var(--m-tabbar-h) + var(--m-safe-b) + 0.55rem);
+    z-index: 45;
+    min-height: var(--m-chatchip-h);
+    padding: 0.45rem 0.95rem 0.45rem 0.75rem;
+    border: 0;
+    border-radius: 999px;
+    background: var(--accent);
+    color: #f4faf8;
+    font-weight: 600;
+    font-size: 0.88rem;
+    box-shadow: 0 4px 16px rgba(31, 92, 86, 0.35);
+  }
+  body.m-chapter .m-chat-chip {
+    bottom: calc(0.75rem + var(--m-safe-b));
+  }
+  body.m-no-chat .m-chat-chip,
+  body.m-chat-open .m-chat-chip,
+  body:not(.m-unlocked) .m-chat-chip {
+    display: none !important;
+  }
+  .m-chat-chip .chip-ico {
+    width: 1.35rem;
+    height: 1.35rem;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.18);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 0.75rem;
+  }
+  .m-chat-chip .chip-scope {
+    position: absolute;
+    right: 0;
+    bottom: calc(100% + 0.2rem);
+    font-size: 0.62rem;
+    font-weight: 500;
+    color: var(--muted);
+    white-space: nowrap;
+    pointer-events: none;
+  }
+
+  /* Fields roomier */
+  .field { margin-bottom: 1rem; }
+  .field-input, textarea.field-input, select.field-input, .rich {
+    min-height: 3.1rem;
+    padding: 0.75rem 0.85rem;
+    font-size: 1rem;
+    border-radius: 12px;
+  }
+  textarea.field-input, textarea.rich {
+    min-height: 6.5rem;
+  }
+  .grid2 { grid-template-columns: 1fr !important; }
+
+  /* Outline collapse */
+  .list-row {
+    flex-direction: column;
+    align-items: stretch;
+    padding: 0.65rem 0.75rem;
+  }
+  .list-row .body { display: none; }
+  .list-row.open .body { display: block; }
+  .list-row .list-actions .btn.warn { display: none; }
+  .list-row.open .list-actions .btn.warn { display: inline-flex; }
+  .ch-collapsed-head {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    width: 100%;
+  }
+  .ch-title-btn {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    width: 100%;
+    text-align: left;
+    border: 0;
+    background: transparent;
+    padding: 0.15rem 0;
+    font: inherit;
+    font-weight: 600;
+    font-size: 0.95rem;
+    color: var(--ink);
+  }
+  .ch-chevron { color: var(--muted); width: 0.9rem; }
+  .list-row.open .ch-chevron { transform: rotate(90deg); }
+  .ch-collapsed-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+  }
+  .list-row.open .ch-collapsed-actions .btn.primary { display: none; }
+  .list-row .list-actions {
+    flex-direction: row;
+    flex-wrap: wrap;
+    margin-top: 0.55rem;
+  }
+  .list-row:not(.open) .list-actions { display: none; }
+
+  /* Manuscript mode toggle */
+  .m-read-mode {
+    display: inline-flex;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    overflow: hidden;
+    margin-bottom: 0.65rem;
+  }
+  .m-read-mode button {
+    border: 0;
+    background: var(--surface-raised);
+    padding: 0.4rem 0.85rem;
+    font-size: 0.78rem;
+    color: var(--ink-soft);
+  }
+  .m-read-mode button.on {
+    background: var(--accent);
+    color: #fff;
+    font-weight: 600;
+  }
+
+  /* Full story read aloud toolbar (mobile) */
+  .m-fs-toolbar {
+    display: flex;
+    gap: 0.4rem;
+    margin-bottom: 0.65rem;
+    position: sticky;
+    top: 0;
+    z-index: 4;
+    padding: 0.25rem 0;
+    background: linear-gradient(180deg, var(--paper) 70%, transparent);
+  }
+
+  /* Cast: people list as clear tappable rows above the sheet */
+  #tabCast .grid-2 {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+  }
+  #tabCast .char-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    margin: 0;
+  }
+  #tabCast .char-list .list-item {
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 0.7rem 0.85rem;
+    background: var(--surface-raised);
+    color: var(--ink);
+    font-size: 0.92rem;
+  }
+  #tabCast .char-list .list-item.active {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+
+  /* Write: primary Save + ··· */
+  .m-write-tools-desktop { display: none !important; }
+  .seg-actions-m.m-write-start,
+  .seg-actions-m {
+    display: flex !important;
+    flex-direction: column;
+    gap: 0.45rem;
+    margin-top: 0.75rem;
+  }
+  .seg-actions { display: none !important; }
+  .beat-chip {
+    padding: 0.4rem 0.55rem;
+    font-size: 0.8rem;
+    min-height: 2.5rem;
+  }
+  .beat-chip .n { width: 1.25rem; height: 1.25rem; }
+  .beat-row {
+    grid-template-columns: 1.5rem 1fr;
+  }
+  .beat-row .list-actions {
+    grid-column: 1 / -1;
+    flex-direction: row;
+    justify-content: flex-end;
+  }
+  .chapter-path {
+    grid-template-columns: 1fr;
+  }
+  .segment-prose {
+    min-height: min(50vh, 24rem) !important;
+  }
+  /* Inline in page flow — not pinned over the viewport */
+  .m-write-tools {
+    display: block;
+    position: static;
+    z-index: auto;
+    margin: 1rem 0 0.5rem;
+    padding: 0.75rem 0 0;
+    background: transparent;
+    border-top: 1px solid var(--line);
+  }
+  .m-write-primary {
+    display: flex;
+    gap: 0.4rem;
+    align-items: stretch;
+  }
+  .m-write-primary #btnSaveChapter {
+    flex: 1;
+    min-height: 2.75rem;
+  }
+  .m-write-menu-wrap { position: relative; flex: 0 0 auto; }
+  .m-write-menu {
+    display: none;
+    position: absolute;
+    right: 0;
+    bottom: calc(100% + 0.35rem);
+    min-width: 12rem;
+    background: var(--surface-raised);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    box-shadow: var(--shadow);
+    padding: 0.35rem;
+    z-index: 8;
+  }
+  .m-write-menu.open { display: flex; flex-direction: column; gap: 0.1rem; }
+  .m-write-menu button {
+    border: 0;
+    background: transparent;
+    text-align: left;
+    padding: 0.65rem 0.75rem;
+    border-radius: 8px;
+    font-size: 0.84rem;
+  }
+  .m-write-menu button:hover { background: var(--paper-2); }
+
+  .draft-editor-wrap {
+    min-height: min(55vh, 28rem);
+    height: min(55vh, 28rem);
+  }
+
+  /* Manuscript / Full story: Edit + ··· (Read aloud in menu) — one row */
+  .ms-actions {
+    margin: 0.55rem 0 0.65rem;
+    flex-wrap: nowrap;
+  }
+  .ms-actions .ms-action-secondary { display: none; }
+  .ms-actions .ms-more-wrap { display: block; flex-shrink: 0; }
+  .ms-actions .btn.primary {
+    flex: 1;
+    min-width: 0;
+    min-height: 2.5rem;
+  }
+
+  /* More menu as bottom sheet-ish on phone (opened by #mBtnMore) */
+  #moreMenu {
+    position: fixed;
+    left: 0.75rem;
+    right: 0.75rem;
+    bottom: calc(var(--m-tabbar-h) + var(--m-safe-b) + 0.5rem);
+    top: auto;
+    width: auto;
+    min-width: 0;
+    border-radius: 14px;
+    box-shadow: 0 8px 32px var(--drawer-shadow, rgba(0, 0, 0, 0.25));
+    z-index: 48;
+    background: var(--surface-raised);
+  }
+  #moreMenu.open {
+    display: block;
+  }
+  #moreMenu button {
+    padding: 0.85rem 1rem;
+    font-size: 0.92rem;
+  }
+  body.m-unlocked #mBtnMore.on,
+  body.m-more-open #mBtnMore {
+    color: var(--accent);
+    font-weight: 700;
+    background: var(--accent-soft);
+  }
+}
+
+@media (min-width: 901px) {
+  .m-tabbar,
+  .m-chat-chip,
+  .m-chat-grab,
+  .m-read-mode,
+  .m-fs-toolbar,
+  .m-write-tools,
+  .m-write-start,
+  .seg-actions-m,
+  .m-lock-more,
+  .ch-collapsed-head {
+    display: none !important;
+  }
+  .m-write-tools-desktop { display: flex !important; }
+  .seg-actions.m-write-tools-desktop { display: grid !important; }
+  .save-bar.m-write-tools-desktop { display: flex !important; }
+  .chat-panel > .chat-head.desktop-chat-head { display: flex; }
+  .list-row .body { display: block !important; }
+  .list-row .list-actions { display: flex !important; }
+  .list-row .list-actions .btn.warn { display: inline-flex !important; }
+}
+
+@media (max-width: 900px) {
+  .m-write-start { display: flex !important; }
+  .m-lock-more { display: block; width: 100%; text-align: left; color: var(--warn); }
+}

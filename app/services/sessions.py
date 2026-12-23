@@ -8,8 +8,8 @@ import time
 from dataclasses import dataclass, field
 from typing import Optional
 
-from app import config
 from app.crypto.envelopes import wipe_bytes
+from app.db.settings import app_settings
 from app.db.story import StoryDB
 from app.ops_log import ops_log
 from app.services.apply_undo import apply_undo_store
@@ -30,11 +30,17 @@ class Session:
 
     @property
     def seconds_until_lock(self) -> float:
-        return max(0.0, config.IDLE_LOCK_MINUTES * 60 - self.idle_seconds)
+        policy = app_settings.idle_policy()
+        if not policy["enabled"]:
+            return float("inf")
+        return max(0.0, policy["lock_minutes"] * 60 - self.idle_seconds)
 
     @property
     def needs_warning(self) -> bool:
-        warn_after = config.IDLE_WARN_MINUTES * 60
+        policy = app_settings.idle_policy()
+        if not policy["enabled"]:
+            return False
+        warn_after = policy["warn_minutes"] * 60
         return self.idle_seconds >= warn_after and self.seconds_until_lock > 0
 
 
@@ -65,7 +71,8 @@ class SessionStore:
             session = self._sessions.get(token)
             if session is None:
                 return None
-            if session.seconds_until_lock <= 0:
+            policy = app_settings.idle_policy()
+            if policy["enabled"] and session.seconds_until_lock <= 0:
                 self._lock_token(token, reason="idle")
                 return None
             return session
@@ -108,6 +115,9 @@ class SessionStore:
 
     def sweep_idle(self) -> list[str]:
         """Lock expired sessions. Returns locked story_ids."""
+        policy = app_settings.idle_policy()
+        if not policy["enabled"]:
+            return []
         locked: list[str] = []
         with self._lock:
             expired = [

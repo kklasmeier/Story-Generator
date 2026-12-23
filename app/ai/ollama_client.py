@@ -50,6 +50,23 @@ class OllamaClient:
         except Exception:
             return False
 
+    async def list_models(self) -> list[str]:
+        """Return installed model names from Ollama `/api/tags` (sorted)."""
+        try:
+            async with httpx.AsyncClient(timeout=8.0) as client:
+                r = await client.get(f"{self.base_url}/api/tags")
+                r.raise_for_status()
+                data = r.json() or {}
+        except Exception as exc:
+            raise OllamaError("unreachable", str(exc) or "unreachable") from exc
+        names: list[str] = []
+        for m in data.get("models") or []:
+            name = (m or {}).get("name") or (m or {}).get("model")
+            if name and name not in names:
+                names.append(str(name))
+        names.sort(key=str.lower)
+        return names
+
     async def chat_stream(
         self,
         messages: list[dict[str, str]],
@@ -109,78 +126,111 @@ class OllamaClient:
 
         try:
             async with httpx.AsyncClient(timeout=self.timeout) as client:
-                async with client.stream(
-                    "POST",
-                    f"{self.base_url}/api/chat",
-                    json=payload,
-                ) as resp:
-                    if resp.status_code >= 400:
-                        error_code = f"http_{resp.status_code}"
-                        yield StreamEvent(
-                            kind="error",
-                            text="unreachable",
-                            meta={
-                                "error_code": error_code,
-                                "http_status": resp.status_code,
-                            },
-                        )
-                        return
-
-                    yield StreamEvent(
-                        kind="status",
-                        text="connected",
-                        meta={"phase": "loading_model"},
-                    )
-                    async for line in resp.aiter_lines():
-                        if cancel_event is not None and getattr(
-                            cancel_event, "is_set", lambda: False
-                        )():
-                            error_code = "stopped"
-                            yield StreamEvent(
-                                kind="error",
-                                text="stopped",
-                                meta={"error_code": "stopped"},
+                # Some fiction GGUFs reject think:true with HTTP 400. Retry once without it.
+                for attempt in range(2):
+                    async with client.stream(
+                        "POST",
+                        f"{self.base_url}/api/chat",
+                        json=payload,
+                    ) as resp:
+                        if resp.status_code >= 400:
+                            raw = (await resp.aread()).decode(
+                                "utf-8", errors="replace"
                             )
-                            return
-                        if not line:
-                            continue
-                        try:
-                            chunk = json.loads(line)
-                        except json.JSONDecodeError:
-                            continue
-                        msg = chunk.get("message") or {}
-                        thinking = msg.get("thinking") or ""
-                        piece = msg.get("content") or ""
-                        if thinking and not first_token:
-                            yield StreamEvent(
-                                kind="status",
-                                text="thinking",
-                                meta={"phase": "loading_model"},
-                            )
-                        if piece:
-                            if not first_token:
-                                first_token = True
-                                ttft_ms = int((time.monotonic() - t0) * 1000)
+                            detail = raw[:300]
+                            try:
+                                err_obj = json.loads(raw)
+                                if isinstance(err_obj, dict) and err_obj.get("error"):
+                                    detail = str(err_obj["error"])[:300]
+                            except Exception:
+                                pass
+                            if (
+                                attempt == 0
+                                and think_flag
+                                and resp.status_code == 400
+                                and "thinking" in detail.lower()
+                            ):
+                                think_flag = False
+                                payload["think"] = False
                                 yield StreamEvent(
                                     kind="status",
-                                    text="generating",
+                                    text="retry_no_think",
                                     meta={
-                                        "phase": "generating",
-                                        "ttft_ms": ttft_ms,
+                                        "phase": "connecting",
+                                        "detail": "Model does not support thinking — retrying without it",
                                     },
                                 )
-                            full.append(piece)
-                            yield StreamEvent(kind="token", text=piece)
-                        if chunk.get("done"):
-                            prompt_tokens = chunk.get("prompt_eval_count")
-                            completion_tokens = chunk.get("eval_count")
-                            eval_duration_ns = chunk.get("eval_duration")
-                            prompt_eval_duration_ns = chunk.get(
-                                "prompt_eval_duration"
+                                continue
+                            error_code = f"http_{resp.status_code}"
+                            if "thinking" in detail.lower():
+                                error_code = "no_think"
+                            yield StreamEvent(
+                                kind="error",
+                                text=detail or error_code,
+                                meta={
+                                    "error_code": error_code,
+                                    "http_status": resp.status_code,
+                                    "detail": detail,
+                                },
                             )
-                            load_duration_ns = chunk.get("load_duration")
-                            ok = True
-                            break
+                            return
+
+                        yield StreamEvent(
+                            kind="status",
+                            text="connected",
+                            meta={"phase": "loading_model"},
+                        )
+                        async for line in resp.aiter_lines():
+                            if cancel_event is not None and getattr(
+                                cancel_event, "is_set", lambda: False
+                            )():
+                                error_code = "stopped"
+                                yield StreamEvent(
+                                    kind="error",
+                                    text="stopped",
+                                    meta={"error_code": "stopped"},
+                                )
+                                return
+                            if not line:
+                                continue
+                            try:
+                                chunk = json.loads(line)
+                            except json.JSONDecodeError:
+                                continue
+                            msg = chunk.get("message") or {}
+                            thinking = msg.get("thinking") or ""
+                            piece = msg.get("content") or ""
+                            if thinking and not first_token:
+                                yield StreamEvent(
+                                    kind="status",
+                                    text="thinking",
+                                    meta={"phase": "loading_model"},
+                                )
+                            if piece:
+                                if not first_token:
+                                    first_token = True
+                                    ttft_ms = int((time.monotonic() - t0) * 1000)
+                                    yield StreamEvent(
+                                        kind="status",
+                                        text="generating",
+                                        meta={
+                                            "phase": "generating",
+                                            "ttft_ms": ttft_ms,
+                                        },
+                                    )
+                                full.append(piece)
+                                yield StreamEvent(kind="token", text=piece)
+                            if chunk.get("done"):
+                                prompt_tokens = chunk.get("prompt_eval_count")
+                                completion_tokens = chunk.get("eval_count")
+                                eval_duration_ns = chunk.get("eval_duration")
+                                prompt_eval_duration_ns = chunk.get(
+                                    "prompt_eval_duration"
+                                )
+                                load_duration_ns = chunk.get("load_duration")
+                                ok = True
+                                break
+                        break
         except httpx.ConnectError:
             error_code = "unreachable"
             yield StreamEvent(

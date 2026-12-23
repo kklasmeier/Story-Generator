@@ -26,6 +26,8 @@ class StoryRecord:
     db_path: str
     crypto_version: int
     passwordless: bool = False
+    # Plaintext list title for passwordless stories only (safe: no-secret unlock).
+    list_label: Optional[str] = None
 
 
 class Registry:
@@ -60,6 +62,8 @@ class Registry:
                 conn.execute(
                     "ALTER TABLE stories ADD COLUMN passwordless INTEGER NOT NULL DEFAULT 0"
                 )
+            if "list_label" not in cols:
+                conn.execute("ALTER TABLE stories ADD COLUMN list_label TEXT")
             conn.commit()
 
     def create_story(
@@ -89,7 +93,17 @@ class Registry:
             db_path=rel,
             crypto_version=crypto_version,
             passwordless=bool(passwordless),
+            list_label=None,
         )
+
+    def set_list_label(self, story_id: str, label: Optional[str]) -> None:
+        text = (label or "").strip() or None
+        with self._connect() as conn:
+            conn.execute(
+                "UPDATE stories SET list_label = ?, updated_at = ? WHERE story_id = ?",
+                (text, _utcnow(), story_id),
+            )
+            conn.commit()
 
     def get(self, story_id: str) -> Optional[StoryRecord]:
         with self._connect() as conn:
@@ -160,4 +174,5 @@ class Registry:
             db_path=row["db_path"],
             crypto_version=row["crypto_version"],
             passwordless=bool(row["passwordless"]) if "passwordless" in keys else False,
+            list_label=(row["list_label"] if "list_label" in keys else None) or None,
         )
