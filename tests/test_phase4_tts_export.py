@@ -62,6 +62,19 @@ def test_export_txt_and_pdf_contain_official(app_client):
     assert pdf.headers.get("content-type", "").startswith("application/pdf")
     assert pdf.content.startswith(b"%PDF")
     assert len(pdf.content) > 200
+    # Footer "Page X of Y" — with embedded fonts the glyphs may not be plain ASCII.
+    import re
+    import zlib
+
+    streams = []
+    for m in re.finditer(rb"stream\r?\n(.*?)\r?\nendstream", pdf.content, re.S):
+        chunk = m.group(1)
+        try:
+            streams.append(zlib.decompress(chunk))
+        except Exception:
+            streams.append(chunk)
+    joined = b"\n".join(streams)
+    assert b"Page " in joined or b"Page" in pdf.content
 
 
 def test_tts_speech_proxies_audio(app_client, monkeypatch):

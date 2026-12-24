@@ -93,7 +93,9 @@ def test_write_segment_pack_excludes_history_and_prior_prose(app_client, data_di
 
 def test_beat_plan_has_history_write_does_not():
     assert "thread_history" in INCLUDES["beat_plan_chat"]
+    assert "thread_history" in INCLUDES["write_segment_chat"]
     assert "thread_history" not in INCLUDES["write_segment"]
+    assert "segment_prose" in INCLUDES["write_segment_chat"]
     for job, includes in INCLUDES.items():
         banned = EXCLUDES_ASSERT.get(job, frozenset())
         assert includes.isdisjoint(banned), f"{job} includes banned slices"
@@ -200,6 +202,64 @@ def test_apply_beat_plan_and_continuity(app_client, data_dir):
     assert "Door is open" in cont["result"]["rolling_notes"]
     evo = db.get_character_evolution()
     assert evo["characters"][ch["id"]].startswith("More wary")
+
+
+def test_continuity_apply_merges_cast_and_preserves_notes(app_client, data_dir):
+    """Partial AI Continuity replies must not wipe prior notes or drop cast members."""
+    db, story_id, _ = _unlocked_db()
+    chap = db.create_chapter({"title": "Ch2", "purpose": "p", "summary": "s"})
+    a = db.create_character({"name": "Dan"})
+    b = db.create_character({"name": "Sam"})
+    c = db.create_character({"name": "Lee"})
+    d = db.create_character({"name": "Pat"})
+    apply_parsed(
+        db,
+        story_id=story_id,
+        job_type="continuity_update",
+        parsed={
+            "rolling_notes": "The bakery door sticks.\nSam knows about the flour room.",
+            "character_evolution": [
+                {"character_id": a["id"], "evolution": "Dan is hopeful."},
+                {"character_id": b["id"], "evolution": "Sam is guarded."},
+                {"character_id": c["id"], "evolution": "Lee is curious."},
+                {"character_id": d["id"], "evolution": "Pat is tired."},
+            ],
+        },
+        chapter_id=chap["id"],
+    )
+    # Thin/partial second Apply: only two people, short notes, one by name only
+    apply_parsed(
+        db,
+        story_id=story_id,
+        job_type="continuity_update",
+        parsed={
+            "rolling_notes": "New: rain started.",
+            "character_evolution": [
+                {"character_id": a["id"], "evolution": "Dan is worried about the rain."},
+                {"name": "Sam", "evolution": "Sam checked the roof."},
+            ],
+            "new_characters": [
+                {
+                    "name": "Mara",
+                    "role": "clerk",
+                    "first_met": "Jenny met Mara at the supply store; bought rope, lamp, salt.",
+                }
+            ],
+        },
+        chapter_id=chap["id"],
+    )
+    notes = db.get_rolling_notes() or ""
+    assert "bakery door" in notes.lower()
+    assert "rain" in notes.lower()
+    evo = db.get_character_evolution()["characters"]
+    mara_id = db.find_character_id_by_name("Mara")
+    assert mara_id
+    assert set(evo.keys()) == {a["id"], b["id"], c["id"], d["id"], mara_id}
+    assert "worried" in evo[a["id"]]
+    assert "roof" in evo[b["id"]]
+    assert "curious" in evo[c["id"]]  # carried forward
+    assert "tired" in evo[d["id"]]
+    assert "supply store" in (evo[mara_id] or "").lower()
 
 
 def test_replace_beats_never_deletes_written_segments(app_client, data_dir):

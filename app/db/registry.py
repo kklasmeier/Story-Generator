@@ -26,7 +26,7 @@ class StoryRecord:
     db_path: str
     crypto_version: int
     passwordless: bool = False
-    # Plaintext list title for passwordless stories only (safe: no-secret unlock).
+    # Plaintext home-list name (outside the vault; visible while locked).
     list_label: Optional[str] = None
 
 

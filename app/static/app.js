@@ -1,7 +1,7 @@
 (() => {
   const THEME_KEY = "sb-theme";
-  // localStorage so a second desktop tab can share the unlock instead of
-  // replacing the server session and bouncing the first tab to the list.
+  // localStorage so a second tab in this browser can share the same unlock token.
+  // Other devices keep their own tokens — the server allows concurrent sessions.
   const SESSION_KEY = "sb-session";
 
   function persistSession() {
@@ -667,11 +667,26 @@
     }
     if ($("btnTtsBack")) $("btnTtsBack").hidden = !transport;
     if ($("btnTtsRestart")) $("btnTtsRestart").hidden = !transport;
+    const q = state.tts.queue;
+    const multi = transport && q && q.length > 1;
+    const qi = state.tts.queueIndex || 0;
+    if ($("btnTtsPrevPart")) {
+      $("btnTtsPrevPart").hidden = !multi;
+      $("btnTtsPrevPart").disabled = !multi || qi <= 0;
+    }
+    if ($("btnTtsNextPart")) {
+      $("btnTtsNextPart").hidden = !multi;
+      $("btnTtsNextPart").disabled = !multi || qi >= q.length - 1;
+    }
   }
 
   function stopTts({ clearStatus = true, keepQueue = false } = {}) {
     const t = state.tts;
     t.playId += 1;
+    if (t.skipTimer) {
+      clearTimeout(t.skipTimer);
+      t.skipTimer = null;
+    }
     if (t.abort) {
       try { t.abort.abort(); } catch {}
       t.abort = null;
@@ -721,15 +736,15 @@
   }
 
   function refreshTtsStatusBar() {
-    if (!state.tts.startedAt) return;
+      if (!state.tts.startedAt) return;
     const q = state.tts.queue;
     const qi = state.tts.queueIndex;
     const part = (q && q.length > 1) ? ` (${qi + 1}/${q.length})` : "";
     const pauseNote = state.tts.paused ? " · paused" : "";
-    setTtsBar({
+      setTtsBar({
       text: `Speaking ${state.tts.label || "passage"}${part}… ${fmtElapsed(ttsElapsedMs())}${pauseNote}`,
-      showStop: true,
-      showRetry: false,
+        showStop: true,
+        showRetry: false,
       showTransport: true,
     });
   }
@@ -887,23 +902,23 @@
   }
 
   async function fetchTtsSpeech(speechBody, ctrl) {
-    const res = await fetch(`/api/stories/${state.storyId}/tts/speech`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "X-Session-Token": state.token,
-      },
+      const res = await fetch(`/api/stories/${state.storyId}/tts/speech`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Session-Token": state.token,
+        },
       body: JSON.stringify(speechBody),
-      signal: ctrl.signal,
-    });
-    if (!res.ok) {
-      let detail = "";
-      try {
-        const body = await res.json();
-        detail = body.detail || "";
-      } catch {}
-      throw new Error(detail || `HTTP ${res.status}`);
-    }
+        signal: ctrl.signal,
+      });
+      if (!res.ok) {
+        let detail = "";
+        try {
+          const body = await res.json();
+          detail = body.detail || "";
+        } catch {}
+        throw new Error(detail || `HTTP ${res.status}`);
+      }
     return res;
   }
 
@@ -931,6 +946,11 @@
       stopTts();
       return;
     }
+    // Bump so superseded part-skips exit cleanly without calling stopTts().
+    const itemGen = (state.tts.itemGen = (state.tts.itemGen || 0) + 1);
+    const stillCurrent = () =>
+      playId === state.tts.playId && itemGen === state.tts.itemGen;
+    const multi = !!(q && q.length > 1);
     // Tear down prior audio without clearing the queue / bumping playId.
     if (state.tts.abort) {
       try { state.tts.abort.abort(); } catch {}
@@ -958,10 +978,11 @@
     state.tts.paused = false;
     state.tts.label = item.label || "passage";
     setTtsBar({
-      text: `Connecting to read-aloud… ${item.label || ""}`,
+      text: `Connecting… ${item.label || ""} (${(state.tts.queueIndex || 0) + 1}/${q.length})`,
       showStop: true,
       showRetry: false,
-      showTransport: false,
+      // Keep part skip buttons visible while fetching the next chunk.
+      showTransport: multi,
     });
     const ctrl = new AbortController();
     state.tts.abort = ctrl;
@@ -975,14 +996,19 @@
     const onEnded = () => advanceTtsQueue(playId);
     try {
       const res = await fetchTtsSpeech(speechBody, ctrl);
-      if (ctrl.signal.aborted || playId !== state.tts.playId) return;
-      setTtsBar({ text: "Starting playback…", showStop: true, showRetry: false, showTransport: false });
+      if (!stillCurrent() || ctrl.signal.aborted) return;
+      setTtsBar({
+        text: `Starting playback… (${(state.tts.queueIndex || 0) + 1}/${q.length})`,
+        showStop: true,
+        showRetry: false,
+        showTransport: multi,
+      });
       if (canStreamMp3() && res.body) {
         try {
           await playStreamingMp3(res, ctrl, playId, onEnded);
           return;
         } catch (streamErr) {
-          if (ctrl.signal.aborted || playId !== state.tts.playId) return;
+          if (!stillCurrent() || ctrl.signal.aborted) return;
           // Never start a second concurrent reader after audio already began.
           if (state.tts.playbackStarted) {
             setTtsBar({
@@ -995,27 +1021,28 @@
             return;
           }
           const res2 = await fetchTtsSpeech(speechBody, ctrl);
-          if (ctrl.signal.aborted || playId !== state.tts.playId) return;
+          if (!stillCurrent() || ctrl.signal.aborted) return;
           await playBufferedMp3(res2, ctrl, playId, onEnded);
           return;
         }
       }
       await playBufferedMp3(res, ctrl, playId, onEnded);
     } catch (e) {
-      if (playId !== state.tts.playId) return;
-      if (e && e.name === "AbortError") {
-        stopTts();
-        return;
-      }
-      stopTts({ clearStatus: false });
+      if (!stillCurrent()) return;
+      // Part-skip / Stop abort — do NOT clear the bar or queue here.
+      // Stop already bumped playId; part-skip starts a newer itemGen.
+      if (e && e.name === "AbortError") return;
+      stopTts({ clearStatus: false, keepQueue: multi });
       setTtsBar({
         text: e.message || "Can't reach Kokoro. Is the PC TTS container running?",
         warn: true,
         showStop: false,
         showRetry: true,
+        showTransport: false,
       });
     } finally {
-      if (playId === state.tts.playId) state.tts.abort = null;
+      // Only clear if this invocation still owns the controller (not a newer part).
+      if (stillCurrent() && state.tts.abort === ctrl) state.tts.abort = null;
     }
   }
 
@@ -1319,6 +1346,40 @@
     } catch {}
   }
 
+  function ttsSkipPart(delta) {
+    const q = state.tts.queue;
+    if (!q || q.length <= 1) return;
+    const next = (state.tts.queueIndex || 0) + delta;
+    if (next < 0 || next >= q.length) return;
+    // Update index immediately so rapid clicks walk 1→13 without fetching each part.
+    state.tts.queueIndex = next;
+    state.tts.paused = false;
+    state.tts.pausedAt = null;
+    // Pause current audio while choosing a target part.
+    if (state.tts.audio && !state.tts.audio.paused) {
+      try { state.tts.audio.pause(); } catch {}
+      state.tts.paused = true;
+      state.tts.pausedAt = Date.now();
+    }
+    setTtsBar({
+      text: `Part ${next + 1}/${q.length} — starting in 1s…`,
+      showStop: true,
+      showRetry: false,
+      showTransport: true,
+    });
+    if (state.tts.skipTimer) clearTimeout(state.tts.skipTimer);
+    const playId = state.tts.playId;
+    const targetIndex = next;
+    state.tts.skipTimer = setTimeout(() => {
+      state.tts.skipTimer = null;
+      if (playId !== state.tts.playId) return;
+      if (!state.tts.queue || state.tts.queueIndex !== targetIndex) return;
+      state.tts.paused = false;
+      state.tts.pausedAt = null;
+      playTtsQueueItem(playId);
+    }, 1000);
+  }
+
   function ttsRestart() {
     const last = state.tts.lastRequest;
     if (last) speakChapter(last);
@@ -1341,8 +1402,8 @@
   }
 
   function chapterChatJob() {
-    // Write segment revise uses chat for feedback only; draft/continue are button jobs.
-    return state.stage === "plan" ? "beat_plan_chat" : "write_segment_revise";
+    // Write: Send = chat help only; Draft / Continue / Apply revision change prose.
+    return state.stage === "plan" ? "beat_plan_chat" : "write_segment_chat";
   }
   function chapterExtractJob() {
     return state.stage === "plan" ? "beat_plan_extract" : null;
@@ -1358,7 +1419,7 @@
       return;
     }
     el.innerHTML = state.stories.map((s) => `
-      <article class="story-card" data-id="${s.id}" data-passwordless="${s.passwordless ? "1" : "0"}">
+      <article class="story-card" data-id="${s.id}" data-passwordless="${s.passwordless ? "1" : "0"}" data-list-name="${esc(s.display_label || s.list_label || "")}">
         <div class="lock-label"><span aria-hidden="true">▣</span> ${s.active ? (s.passwordless ? "No password" : "Locked") : "Inactive"}</div>
         <h3>${esc(s.display_label || "Locked story")}</h3>
         <div class="meta">${esc(s.created_at || "")}${s.active ? "" : " · inactive"}${s.passwordless && s.active ? " · one-click unlock" : ""}</div>
@@ -1375,7 +1436,13 @@
       const d = card.querySelector('[data-act="delete"]');
       const r = card.querySelector('[data-act="reactivate"]');
       const c = card.querySelector('[data-act="copy"]');
-      if (u) u.onclick = () => openUnlock(card.dataset.id, card.dataset.passwordless === "1");
+      if (u) {
+        u.onclick = () => openUnlock(
+          card.dataset.id,
+          card.dataset.passwordless === "1",
+          card.dataset.listName || "",
+        );
+      }
       if (c) c.onclick = () => openCopyModal(card.dataset.id, card.dataset.passwordless === "1");
       if (d) d.onclick = async () => {
         if (!confirm("Move this story to inactive? Nothing is erased.")) return;
@@ -1475,7 +1542,7 @@
     }
   }
 
-  async function openUnlock(id, passwordless = false) {
+  async function openUnlock(id, passwordless = false, listName = "") {
     state.storyId = id;
     state.unlockPasswordless = !!passwordless;
     $("unlockPw").value = "";
@@ -1485,10 +1552,16 @@
     $("btnUnlockEye").setAttribute("aria-pressed", "false");
     $("btnUnlockEye").setAttribute("aria-label", "Show password");
     $("btnUnlockEye").title = "Show password";
+    const nice = (listName || "").trim();
+    if ($("unTitle")) {
+      $("unTitle").textContent = nice && nice !== "Locked story"
+        ? `Unlock · ${nice}`
+        : "Unlock story";
+    }
     if (passwordless) {
       // One-click unlock — no password prompt
       show("viewUnlock");
-      $("unlockLabel").textContent = "Opening story…";
+      $("unlockLabel").textContent = nice ? `Opening ${nice}…` : "Opening story…";
       $("unlockForm").classList.add("hidden");
       $("btnUnlock").disabled = true;
       try {
@@ -1581,6 +1654,36 @@
     }
   }
 
+  async function loadListLabel() {
+    if (!$("f_list_label") || !state.storyId) return;
+    try {
+      const data = await api("/api/stories?include_inactive=true");
+      const me = (data.stories || []).find((s) => s.id === state.storyId);
+      $("f_list_label").value = (me && (me.list_label || "")) || "";
+    } catch {
+      /* ignore */
+    }
+  }
+
+  async function saveListLabel() {
+    if (!$("f_list_label") || !state.storyId) return;
+    try {
+      await api(`/api/stories/${state.storyId}/list-label`, {
+        method: "PUT",
+        body: JSON.stringify({ list_label: $("f_list_label").value }),
+      });
+      setSave("Saved");
+    } catch {
+      setSave("Couldn't save");
+    }
+  }
+
+  function scheduleListLabelSave() {
+    setSave("Saving…");
+    clearTimeout(state.listLabelTimer);
+    state.listLabelTimer = setTimeout(saveListLabel, 1000);
+  }
+
   async function loadCanon() {
     const c = await api(`/api/stories/${state.storyId}/canon`);
     const map = {
@@ -1593,6 +1696,7 @@
       const el = $(id);
       if (el) el.value = c[k] || "";
     });
+    await loadListLabel();
     if (c.working_title) $("brand").textContent = c.working_title;
     if ($("canonSavedAt")) {
       $("canonSavedAt").textContent = c.canon_saved_at
@@ -1667,16 +1771,16 @@
         expandTitle: "Personality",
         value: ch.personality,
         rows: 4,
-      })}
-      ${richFieldHtml({
-        id: "c_relationships",
-        label: "Relationships",
+        })}
+        ${richFieldHtml({
+          id: "c_relationships",
+          label: "Relationships",
         helpTitle: "Relationships",
         helpBody: "How this person relates to other cast members — allies, rivalry, secrets, history.",
-        expandTitle: "Relationships",
-        value: ch.relationships,
+          expandTitle: "Relationships",
+          value: ch.relationships,
         rows: 3,
-      })}
+        })}
       <div class="row" style="margin-top:0.5rem">
         <button type="button" class="btn warn" id="btnRemoveChar">Remove</button>
       </div>
@@ -1744,7 +1848,7 @@
     await loadOutline();
   }
 
-  async function loadOutline() {
+  async function loadOutline(opts = {}) {
     const data = await api(`/api/stories/${state.storyId}/chapters`);
     const chapters = data.chapters || [];
     const el = $("chapterList");
@@ -1767,7 +1871,7 @@
         ? `<button type="button" class="btn warn" data-act="del" disabled title="Protected — this chapter has writing begun">Locked</button>`
         : `<button type="button" class="btn warn" data-act="del">Delete…</button>`;
       return `
-      <div class="list-row" data-id="${ch.id}" data-has-writing="${hasWriting ? "1" : "0"}">
+      <div class="list-row" data-id="${ch.id}" data-has-writing="${hasWriting ? "1" : "0"}" data-saved="${ch.has_official ? "1" : "0"}">
         <div class="ch-collapsed-head">
           <button type="button" class="ch-title-btn" data-act="toggle">
             <span class="ch-chevron" aria-hidden="true">▸</span>
@@ -1781,9 +1885,9 @@
           </div>
         </div>
         <div class="body">
-          <div class="field" style="margin:0">
+            <div class="field" style="margin:0">
             <label>#${ch.sort_order} Title</label>
-            <input class="field-input" data-f="title" value="${esc(ch.title || "")}" />
+              <input class="field-input" data-f="title" value="${esc(ch.title || "")}" />
           </div>
           <div class="field">
             ${helpLabel(null, "Purpose", "Purpose", "What this chapter is for — not scene-by-scene yet.")}
@@ -1853,8 +1957,8 @@
           }
           if (!confirm("Delete this empty chapter (outline + beats only)?")) return;
           try {
-            await api(`/api/stories/${state.storyId}/chapters/${id}`, { method: "DELETE" });
-            await loadOutline();
+          await api(`/api/stories/${state.storyId}/chapters/${id}`, { method: "DELETE" });
+          await loadOutline();
           } catch (e) {
             alert(e.message || "Could not delete chapter");
           }
@@ -1869,6 +1973,31 @@
       btn.onclick = () => insertChapterAfter(Number(btn.dataset.after));
     });
     autogrowAll(el);
+    // Only when opening the Outline tab — not after every reorder/save reload.
+    if (opts.focusTodo) scrollOutlineToNextTodo(chapters);
+  }
+
+  /** Jump Outline to the first chapter not yet Saved; stay at top if all are done. */
+  function scrollOutlineToNextTodo(chapters) {
+    const work = document.querySelector(".work");
+    const list = chapters || [];
+    const next = list.find((ch) => !ch.has_official);
+    document.querySelectorAll("#chapterList .list-row.next-todo").forEach((r) => {
+      r.classList.remove("next-todo", "open");
+    });
+    if (!next) {
+      if (work) work.scrollTop = 0;
+      return;
+    }
+    const row = document.querySelector(`#chapterList .list-row[data-id="${CSS.escape(next.id)}"]`);
+    if (!row) {
+      if (work) work.scrollTop = 0;
+      return;
+    }
+    row.classList.add("next-todo", "open");
+    requestAnimationFrame(() => {
+      row.scrollIntoView({ behavior: "smooth", block: "start", inline: "nearest" });
+    });
   }
 
   async function refreshChapterSummary(chapterId) {
@@ -1940,8 +2069,8 @@
         const hit = getReadAloudSelection() || state.tts.savedSelection;
         if (hit && hit.kind === "official" && hit.chapterId === chapterId) {
           state.tts.savedSelection = null;
-          speakChapter({
-            source: "official",
+        speakChapter({
+          source: "official",
             chapterId,
             label: fromHere
               ? `from selection (${b.dataset.label || "chapter"}) onward`
@@ -2244,8 +2373,8 @@
               "This beat has segment writing. Delete it anyway? This cannot be undone from Plan Apply.",
             )) return;
           } else if (!confirm("Delete this beat?")) {
-            return;
-          }
+      return;
+    }
           await api(`/api/stories/${state.storyId}/chapters/${state.chapterId}/beats/${id}`, {
             method: "DELETE",
           });
@@ -2259,6 +2388,7 @@
       }
     });
     autogrowAll(el);
+    syncChapterSetupFold();
   }
 
   function fillChapterSetupField(ch) {
@@ -2268,6 +2398,26 @@
     if (document.activeElement === ta) return; // don't clobber mid-edit
     ta.value = next;
     autogrow(ta);
+    syncChapterSetupFold();
+  }
+
+  /** Open Chapter setup when no beats yet; collapse once beats exist (user can still expand). */
+  function syncChapterSetupFold() {
+    const fold = $("chapterSetupFold");
+    const status = $("chapterSetupStatus");
+    const ta = $("planChapterSetup");
+    if (!fold) return;
+    const hasBeats = (state.beats || []).length > 0;
+    const hasSetup = !!(ta && ta.value.trim());
+    // Don't fight the user while they're typing inside the fold.
+    const editingSetup = ta && document.activeElement === ta;
+    if (!editingSetup) {
+      fold.open = !hasBeats;
+    }
+    if (status) {
+      status.textContent = hasSetup ? "Filled" : "Empty";
+      status.className = `summary-fold-status badge ${hasSetup ? "unlocked" : "gap"}`;
+    }
   }
 
   let chapterSetupTimer = null;
@@ -2298,10 +2448,17 @@
       clearTimeout(chapterSetupTimer);
       chapterSetupTimer = setTimeout(save, 1000);
       autogrow(ta);
+      const status = $("chapterSetupStatus");
+      if (status) {
+        const hasSetup = !!ta.value.trim();
+        status.textContent = hasSetup ? "Filled" : "Empty";
+        status.className = `summary-fold-status badge ${hasSetup ? "unlocked" : "gap"}`;
+      }
     });
     ta.addEventListener("blur", () => {
       clearTimeout(chapterSetupTimer);
       save();
+      syncChapterSetupFold();
     });
   }
 
@@ -2424,7 +2581,7 @@
       statusEl.className = `summary-fold-status badge ${done ? "unlocked" : "gap"}`;
     }
     if (fold) fold.classList.toggle("is-done", done);
-    renderDraftBackdrop();
+      renderDraftBackdrop();
     syncRewriteSelectionBtn();
   }
 
@@ -2591,11 +2748,11 @@
       s.classList.toggle("on", s.dataset.path === stage);
     });
     if ($("stagePlan")) {
-      $("stagePlan").classList.toggle("hidden", stage !== "plan");
+    $("stagePlan").classList.toggle("hidden", stage !== "plan");
       $("stagePlan").classList.toggle("on", stage === "plan");
     }
     if ($("stageWrite")) {
-      $("stageWrite").classList.toggle("hidden", stage !== "write");
+    $("stageWrite").classList.toggle("hidden", stage !== "write");
       $("stageWrite").classList.toggle("on", stage === "write");
     }
     if (stage === "write") {
@@ -2659,8 +2816,15 @@
       const text = (item && item.evolution) || "";
       return `• ${who}: ${text}`;
     }).join("\n");
+    const newcomers = Array.isArray(parsed.new_characters) ? parsed.new_characters : [];
+    const newLines = newcomers.map((item) => {
+      const who = (item && item.name) || "Someone";
+      const bits = [item.role, item.first_met].filter(Boolean).join(" — ");
+      return bits ? `• ${who}: ${bits}` : `• ${who}`;
+    }).join("\n");
     const parts = [];
     if (notes) parts.push(`Rolling notes:\n${notes}`);
+    if (newLines) parts.push(`New cast to add:\n${newLines}`);
     if (evoLines) parts.push(`Character evolution:\n${evoLines}`);
     if (!parts.length) parts.push("(Empty Continuity update — Apply still clears the pending proposal.)");
     return parts.join("\n\n");
@@ -2673,7 +2837,7 @@
     state.pendingNotesDelta = null;
     setNotesDeltaBar(continuityProposalPreview(parsed), {
       title: "Continuity update ready (from Save Chapter)",
-      hint: "Apply writes rolling notes + character evolution. Until then, Continuity stays empty even though the chapter is in Manuscript.",
+      hint: "Apply writes rolling notes, character evolution, and any new cast members. Until then, Continuity stays as-is even though the chapter is in Manuscript.",
       buttonLabel: "Apply Continuity update",
     });
     setAiStatus("Saved to Manuscript — Apply Continuity update on this page");
@@ -2700,9 +2864,14 @@
     // Save Chapter Continuity proposal (notes + evolution)
     if (state.pendingJobType === "continuity_update" && state.pendingParsed) {
       try {
-        await applyPending();
+        const result = await applyPending();
         setNotesDeltaBar(null);
-        setAiStatus("Continuity applied — rolling notes and character evolution saved");
+        const n = Array.isArray(result && result.created_ids) ? result.created_ids.length : 0;
+        setAiStatus(
+          n
+            ? `Continuity applied — notes, evolution, and ${n} new cast member${n === 1 ? "" : "s"}`
+            : "Continuity applied — rolling notes and character evolution saved",
+        );
       } catch (e) {
         setAiStatus(e.message || "Continuity Apply failed");
       }
@@ -2739,7 +2908,7 @@
     if (state.pendingJobType === "continuity_update" && state.pendingParsed) {
       setNotesDeltaBar(continuityProposalPreview(state.pendingParsed), {
         title: "Continuity update ready (from Save Chapter)",
-        hint: "Apply writes rolling notes + character evolution. Until then, Continuity stays empty even though the chapter is in Manuscript.",
+        hint: "Apply writes rolling notes, character evolution, and any new cast members. Until then, Continuity stays as-is even though the chapter is in Manuscript.",
         buttonLabel: "Apply Continuity update",
       });
     } else {
@@ -2770,29 +2939,56 @@
     const charsMap = evo.characters || {};
     const evoList = $("evoList");
     if (evoList) {
-      const entries = Object.entries(charsMap);
-      if (!entries.length) {
-        evoList.innerHTML = `<p class="note" style="margin:0">No character evolution yet.</p>`;
+      let nameById = {};
+      let castOrder = [];
+      try {
+        const cast = await api(`/api/stories/${state.storyId}/characters`);
+        (cast.characters || []).forEach((c) => {
+          nameById[c.id] = c.name;
+          castOrder.push(c.id);
+        });
+      } catch { /* ignore */ }
+      // Only current cast — hide orphan evolution keys (stale / hallucinated ids).
+      const knownMap = {};
+      castOrder.forEach((id) => {
+        if (id in charsMap) knownMap[id] = charsMap[id];
+      });
+      const orphanCount = Object.keys(charsMap).filter((id) => !nameById[id]).length;
+      if (orphanCount && (evo.as_of_chapter_id || Object.keys(knownMap).length)) {
+        // Drop orphans from storage so they stay gone after refresh.
+        api(`/api/stories/${state.storyId}/continuity/evolution`, {
+          method: "PUT",
+          body: JSON.stringify({
+            as_of_chapter_id: evo.as_of_chapter_id || null,
+            as_of_sort_order: evo.as_of_sort_order || null,
+            as_of_title: evo.as_of_title || null,
+            characters: knownMap,
+          }),
+        }).catch(() => {});
+      }
+      if (!castOrder.length) {
+        evoList.innerHTML = `<p class="note" style="margin:0">No cast yet — add people on Cast first.</p>`;
       } else {
-        // Prefer cast names when available
-        let nameById = {};
-        try {
-          const cast = await api(`/api/stories/${state.storyId}/characters`);
-          (cast.characters || []).forEach((c) => { nameById[c.id] = c.name; });
-        } catch { /* ignore */ }
-        evoList.innerHTML = entries.map(([id, text]) => `
+        evoList.innerHTML = castOrder.map((id) => {
+          const text = knownMap[id] || "";
+          const emptyNote = text
+            ? ""
+            : `<p class="note" style="margin:0.35rem 0 0">No evolution snapshot yet — will fill on next Continuity Apply, or edit here.</p>`;
+          return `
           <div class="evo-card" data-evo-id="${esc(id)}">
-            <strong>${esc(nameById[id] || id)}</strong>
+            <strong>${esc(nameById[id] || "Character")}</strong>
+            ${emptyNote}
             <textarea class="field-input" rows="3" data-evo="${esc(id)}" data-autogrow spellcheck="true" style="margin-top:0.35rem;min-height:4rem;resize:vertical">${esc(typeof text === "string" ? text : (text && text.text) || "")}</textarea>
-          </div>`).join("");
+          </div>`;
+        }).join("");
         evoList.querySelectorAll("[data-evo]").forEach((ta) => {
           const charId = ta.dataset.evo;
-          const save = async () => {
-            try {
-              const nextChars = { ...charsMap };
+      const save = async () => {
+        try {
+              const nextChars = { ...knownMap };
               nextChars[charId] = ta.value;
               await api(`/api/stories/${state.storyId}/continuity/evolution`, {
-                method: "PUT",
+            method: "PUT",
                 body: JSON.stringify({
                   as_of_chapter_id: evo.as_of_chapter_id || null,
                   as_of_sort_order: evo.as_of_sort_order || null,
@@ -2800,20 +2996,20 @@
                   characters: nextChars,
                 }),
               });
-              charsMap[charId] = ta.value;
-              setSave("Saved");
+              knownMap[charId] = ta.value;
+          setSave("Saved");
             } catch {
               setSave("Couldn't save");
             }
-          };
-          ta.addEventListener("input", () => {
-            setSave("Saving…");
-            clearTimeout(state.saveTimer);
-            state.saveTimer = setTimeout(save, 1000);
-            autogrow(ta);
-          });
-          ta.addEventListener("blur", save);
-        });
+      };
+      ta.addEventListener("input", () => {
+        setSave("Saving…");
+        clearTimeout(state.saveTimer);
+        state.saveTimer = setTimeout(save, 1000);
+        autogrow(ta);
+      });
+      ta.addEventListener("blur", save);
+    });
         autogrowAll(evoList);
       }
     }
@@ -2940,7 +3136,7 @@
     btn.disabled = !!state.aiBusy;
     btn.classList.toggle("is-ready", hasSel && !state.aiBusy);
     btn.title = hasSel
-      ? "Rewrite the selected passage"
+        ? "Rewrite the selected passage"
       : "Select a passage in the segment, then click Rewrite selection…";
     syncRewriteUndoUi();
   }
@@ -3310,7 +3506,7 @@
       $("composeHint").textContent = scope === "chapter"
         ? (state.stage === "plan"
           ? "Plan: write Chapter setup, then ask chat to draft beats from it → Apply beats to list."
-          : "Write: revise feedback only — use Draft with AI / Keep going for new prose. No plan chat in the write pack.")
+          : "Write: chat helps with rewording/advice without changing the editor. Draft / Continue / Apply revision / Rewrite selection change prose.")
         : "Need more room? Expand chat pulls this panel over the form.";
     }
     updateFieldsLabel();
@@ -3435,15 +3631,15 @@
     let result;
     try {
       result = await api(`/api/stories/${state.storyId}/ai/apply`, {
-        method: "POST",
-        body: JSON.stringify({
-          job_type: state.pendingJobType,
-          parsed: state.pendingParsed,
-          character_id: state.selectedChar || null,
+      method: "POST",
+      body: JSON.stringify({
+        job_type: state.pendingJobType,
+        parsed: state.pendingParsed,
+        character_id: state.selectedChar || null,
           chapter_id: applyChapterId,
           beat_id: state.selectedBeatId || null,
-        }),
-      });
+      }),
+    });
     } catch (e) {
       setAiStatus(e.message || "Apply failed");
       throw e;
@@ -3461,7 +3657,7 @@
     } else if (appliedJob === "refresh_chapter_summary") {
       setAiStatus("Chapter summary updated from prose — Undo available");
     } else {
-      setAiStatus("Fields updated — Undo available");
+    setAiStatus("Fields updated — Undo available");
     }
     if (state.tab === "intake") await loadCanon();
     if (state.tab === "cast") {
@@ -3530,7 +3726,7 @@
       if (!res.ok) {
         if (res.status === 401) {
           await sessionLostLocally(
-            "Session ended during AI — unlock again. Often a server restart or another tab opened this story.",
+            "Session ended during AI — unlock again. Often a server restart or idle lock.",
           );
           return;
         }
@@ -3707,10 +3903,30 @@
               state.pendingJobType = jobType;
               assistantEl.finalize();
               const mode = jobType === "write_segment_continue" ? "append" : "replace";
-              await applyDraftProse(state.pendingProse, { mode });
+              const ta = $("f_segment");
+              const beforeProse = ta ? ta.value : ((selectedBeat() && selectedBeat().prose) || "");
+              if (beforeProse && beforeProse !== (state.pendingProse || "")) {
+                state.rewriteUndo.push({ prose: beforeProse, highlight: null });
+                state.rewriteRedo = [];
+                syncRewriteUndoUi();
+              }
+              await applyDraftProse(state.pendingProse, {
+                  mode,
+                status: mode === "append"
+                  ? "Continuation applied — Undo rewrite restores the prior segment."
+                  : "Segment replaced — Undo rewrite restores the prior segment.",
+              });
+              if ($("rewriteHighlightBar") && beforeProse) {
+                $("rewriteHighlightBar").classList.remove("hidden");
+                if ($("rewriteHighlightMsg")) {
+                  $("rewriteHighlightMsg").textContent = mode === "append"
+                    ? "Continuation applied. Undo rewrite restores the prior segment."
+                    : "Segment replaced. Undo rewrite restores the prior segment.";
+                }
+              }
               await refreshWorkingPreview();
               renderBeatStrip();
-              setAiStatus("Segment updated");
+              setAiStatus("Segment updated — Undo rewrite available");
               if (ev.meter && ev.meter.headroom_warning) {
                 state.lastDoneWasCutoff = true;
                 $("continueBar").classList.remove("hidden");
@@ -3788,7 +4004,7 @@
     });
     if (tab === "intake") await loadCanon();
     if (tab === "cast") await loadCast();
-    if (tab === "outline") await loadOutline();
+    if (tab === "outline") await loadOutline({ focusTodo: true });
     if (tab === "manuscript") await loadManuscript();
     if (tab === "fullstory") await loadFullStory();
     if (tab === "chapter") await loadChapterWorkspace();
@@ -3854,13 +4070,13 @@
   }
 
   /**
-   * Session is gone on the server (restart, replaced by another unlock, or idle).
-   * Clear local UI only — do not POST /lock (that used to kill a newer unlock).
+   * Session is gone on the server (restart, idle lock, or Lock on this token).
+   * Clear local UI only — do not POST /lock (would not affect other devices anyway).
    */
   async function sessionLostLocally(reason) {
     await returnToList({
       notifyServer: false,
-      reason: reason || "Session ended — unlock again to continue. (Server restart, Lock, or another tab opened this story.)",
+      reason: reason || "Session ended — unlock again to continue. (Server restart, Lock, or idle timeout.)",
     });
   }
 
@@ -3926,12 +4142,6 @@
     if ($("createNoPwWarn")) $("createNoPwWarn").classList.toggle("hidden", !noPw);
     if ($("createPw")) $("createPw").disabled = noPw;
     if ($("createPw2")) $("createPw2").disabled = noPw;
-    const lab = document.querySelector("label[for='createLabel']");
-    if (lab) {
-      lab.textContent = noPw
-        ? "List title (shown on the story list)"
-        : "Optional list label (encrypted)";
-    }
   }
 
   // Wire
@@ -3970,19 +4180,17 @@
                 password: $("createPw").value,
                 password_confirm: $("createPw2").value,
                 passwordless: false,
+                list_label: label || null,
               },
         ),
       });
       await enterStory(data.id, data.session_token);
       if (label) {
-        try {
-          await api(`/api/stories/${state.storyId}/canon`, {
-            method: "PUT",
-            body: JSON.stringify({ list_label: label, working_title: label }),
-          });
-          $("brand").textContent = label;
-          if ($("f_working_title")) $("f_working_title").value = label;
-        } catch {}
+        if ($("f_list_label")) $("f_list_label").value = label;
+        if ($("f_working_title") && !$("f_working_title").value) {
+          $("f_working_title").value = label;
+        }
+        if (label) $("brand").textContent = label;
       }
     } catch (e) {
       $("createErr").textContent = e.message || "Could not create";
@@ -4282,7 +4490,7 @@
         method: "POST",
       });
       msg("Saved to Manuscript");
-      await switchTab("continuity");
+        await switchTab("continuity");
       if (res.continuity_proposal) {
         // Continuity has no chat column — surface Apply on this page (not the hidden chat applyBar).
         offerContinuityProposal(res.continuity_proposal);
@@ -4501,8 +4709,8 @@
     setAiStatus("Clearing chat…");
     try {
       await api(`/api/stories/${state.storyId}/chat/${scope}${q}`, { method: "DELETE" });
-      setAiStatus("Chat cleared");
-      await loadChat();
+    setAiStatus("Chat cleared");
+    await loadChat();
     } catch (e) {
       setAiStatus(e.message || "Couldn’t clear chat");
     }
@@ -4714,6 +4922,8 @@
   }
   if ($("btnTtsStop")) $("btnTtsStop").onclick = () => stopTts();
   if ($("btnTtsPause")) $("btnTtsPause").onclick = () => toggleTtsPause();
+  if ($("btnTtsPrevPart")) $("btnTtsPrevPart").onclick = () => ttsSkipPart(-1);
+  if ($("btnTtsNextPart")) $("btnTtsNextPart").onclick = () => ttsSkipPart(1);
   if ($("btnTtsBack")) $("btnTtsBack").onclick = () => ttsSkipBack(15);
   if ($("btnTtsRestart")) $("btnTtsRestart").onclick = () => ttsRestart();
   if ($("btnTtsRetry")) {
@@ -4771,6 +4981,10 @@
     });
     el.addEventListener("blur", saveCanonFields);
   });
+  if ($("f_list_label")) {
+    $("f_list_label").addEventListener("input", scheduleListLabelSave);
+    $("f_list_label").addEventListener("blur", saveListLabel);
+  }
 
   document.addEventListener("click", (e) => {
     const helpBtn = e.target.closest(".help-btn");
@@ -4855,12 +5069,13 @@
 
   window.addEventListener("pagehide", () => persistSession());
 
-  // Other tabs: share unlock token; if they Lock, leave this tab too.
+  // Same-browser tabs share one unlock token via localStorage.
+  // Clearing it (Lock / leave) ends the story UI in sibling tabs too.
   window.addEventListener("storage", (e) => {
     if (e.key !== SESSION_KEY) return;
     if (!e.newValue) {
       if (state.token) {
-        sessionLostLocally("Locked in another tab.");
+        sessionLostLocally("Locked in another tab on this device.");
       }
       return;
     }

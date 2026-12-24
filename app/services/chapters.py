@@ -209,8 +209,11 @@ async def save_chapter(
             db,
             job_type="continuity_update",
             message=(
-                "Update rolling notes and character evolution as of the end of this "
-                "saved chapter. Return JSON ContinuityUpdate."
+                "Update Continuity as of the end of this saved chapter. "
+                "rolling_notes must keep prior facts and ADD concrete inventory, places, "
+                "first meetings, and what people last discussed or did — not emotion-only lines. "
+                "Include new_characters for anyone introduced who is not already on Cast. "
+                "Return JSON ContinuityUpdate."
             ),
             story_id=story_id,
             chapter_id=chapter_id,

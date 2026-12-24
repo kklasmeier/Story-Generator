@@ -95,6 +95,64 @@ def test_lock_then_api_read_fails_and_dek_cleared(app_client):
     assert sessions_mod.store.get(token) is None
 
 
+def test_concurrent_unlocks_keep_both_sessions(app_client):
+    """Second device unlock must not kick the first device's session."""
+    story_id, token_a = _create_unlocked(app_client)
+    app_client.post(f"/api/stories/{story_id}/lock", headers=_headers(token_a))
+
+    res_a = app_client.post(
+        f"/api/stories/{story_id}/unlock",
+        json={"password": PASSWORD},
+    )
+    assert res_a.status_code == 200
+    token_a = res_a.json()["session_token"]
+
+    res_b = app_client.post(
+        f"/api/stories/{story_id}/unlock",
+        json={"password": PASSWORD},
+    )
+    assert res_b.status_code == 200
+    token_b = res_b.json()["session_token"]
+    assert token_a != token_b
+    assert sessions_mod.store.session_count(story_id) == 2
+
+    # Both devices can still read
+    assert (
+        app_client.get(
+            f"/api/stories/{story_id}/canon", headers=_headers(token_a)
+        ).status_code
+        == 200
+    )
+    assert (
+        app_client.get(
+            f"/api/stories/{story_id}/canon", headers=_headers(token_b)
+        ).status_code
+        == 200
+    )
+
+    # Locking device A leaves device B unlocked
+    assert (
+        app_client.post(
+            f"/api/stories/{story_id}/lock", headers=_headers(token_a)
+        ).status_code
+        == 200
+    )
+    assert sessions_mod.store.get(token_a) is None
+    assert sessions_mod.store.get(token_b) is not None
+    assert (
+        app_client.get(
+            f"/api/stories/{story_id}/canon", headers=_headers(token_b)
+        ).status_code
+        == 200
+    )
+    assert (
+        app_client.get(
+            f"/api/stories/{story_id}/canon", headers=_headers(token_a)
+        ).status_code
+        == 401
+    )
+
+
 def test_wrong_password_fails_closed(app_client):
     """4. Wrong password → fail closed."""
     story_id, token = _create_unlocked(app_client)
@@ -194,6 +252,43 @@ def test_correct_password_reunlock(app_client):
         headers=_headers(new_token),
     ).json()
     assert canon["logline"] == SECRET_LOGLINE
+
+
+def test_password_story_list_label_visible_while_locked(app_client):
+    """List name is plaintext registry metadata — separate from encrypted working title."""
+    res = app_client.post(
+        "/api/stories",
+        json={
+            "password": PASSWORD,
+            "password_confirm": PASSWORD,
+            "list_label": "Desk Card Name",
+        },
+    )
+    assert res.status_code == 201
+    data = res.json()
+    story_id = data["id"]
+    token = data["session_token"]
+
+    app_client.put(
+        f"/api/stories/{story_id}/canon",
+        headers=_headers(token),
+        json={"working_title": "Secret Vault Title"},
+    )
+    app_client.post(f"/api/stories/{story_id}/lock", headers=_headers(token))
+
+    listed = app_client.get("/api/stories").json()["stories"]
+    match = next(s for s in listed if s["id"] == story_id)
+    assert match["list_label"] == "Desk Card Name"
+    assert match["display_label"] == "Desk Card Name"
+
+    renamed = app_client.put(
+        f"/api/stories/{story_id}/list-label",
+        json={"list_label": "Renamed While Locked"},
+    )
+    assert renamed.status_code == 200
+    listed2 = app_client.get("/api/stories").json()["stories"]
+    match2 = next(s for s in listed2 if s["id"] == story_id)
+    assert match2["display_label"] == "Renamed While Locked"
 
 
 def test_passwordless_create_unlock_still_encrypted(app_client, data_dir):

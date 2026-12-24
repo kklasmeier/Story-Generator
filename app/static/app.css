@@ -892,6 +892,11 @@ textarea.field-input { min-height: 5rem; resize: vertical; font-family: var(--fo
   border: 1px solid var(--line); border-radius: 10px;
   padding: 0.75rem; margin: 0.55rem 0; background: var(--surface-raised);
 }
+.list-row.next-todo {
+  border-color: var(--accent);
+  box-shadow: inset 3px 0 0 var(--accent);
+  background: var(--accent-soft);
+}
 .list-row .body { flex: 1; min-width: 0; }
 .list-actions {
   display: flex; flex-direction: column; gap: 0.25rem;

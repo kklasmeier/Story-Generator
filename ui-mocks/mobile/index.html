@@ -338,13 +338,14 @@
               <div class="m-beat-head"><strong>3. Mentor nearby</strong>
                 <span class="list-actions"><button class="btn">↑</button><button class="btn">↓</button></span>
               </div>
-              <textarea class="field-input" rows="2" style="min-height:3rem;resize:vertical">Mentor’s voice in next bay; freeze; near miss.</textarea>
+              <textarea class="field-input" rows="2" style="min-height:3rem;resize:vertical">Mentor’s voice in next bay; freeze; near miss. @note12</textarea>
+              <p class="note" style="margin:0.3rem 0 0;font-size:0.72rem"><span class="note-tag">@note12</span> in brief → Draft loads that note. <button type="button" class="btn" style="margin-left:0.25rem">Insert @note…</button></p>
             </article>
             <article class="m-beat">
               <div class="m-beat-head"><strong>4. Trust Kael</strong>
                 <span class="list-actions"><button class="btn">↑</button><button class="btn">↓</button></span>
               </div>
-              <textarea class="field-input" rows="2" style="min-height:3rem;resize:vertical">Spoken decision to trust him — with cost.</textarea>
+              <textarea class="field-input" rows="2" style="min-height:3rem;resize:vertical">Spoken decision to trust him — with cost. @note21 @note7</textarea>
             </article>
             <article class="m-beat">
               <div class="m-beat-head"><strong>5. Second page</strong>
@@ -366,7 +367,10 @@
             </div>
             <div class="beat-context">
               <strong>3. Mentor nearby</strong>
-              <p class="note" style="margin:0.25rem 0 0">Mentor’s voice in next bay; freeze; near miss.</p>
+              <p class="note" style="margin:0.25rem 0 0">Mentor’s voice in next bay; freeze; near miss. <span class="note-tag">@note12</span></p>
+              <div class="note-ref-bar">
+                <strong>@note12</strong> — Brother erased overnight (Ch 1): cover story for Kael — curiosity, not panic.
+              </div>
             </div>
             <div class="field">
               <div class="field-label-row">
@@ -413,8 +417,8 @@
         </div>
       </section>
 
-      <!-- K Manuscript -->
-      <section class="screen no-chat-ui" data-screen="K" aria-label="Manuscript">
+      <!-- K Manuscript · Chapters -->
+      <section class="screen" data-screen="K" data-chat-scope="Manuscript" aria-label="Manuscript chapters">
         <div class="topbar">
           <div style="min-width:0">
             <div class="brand">The Red Ledger</div>
@@ -424,12 +428,13 @@
             <span class="save-state"><span class="dot"></span> Saved</span>
           </div>
         </div>
-        <div class="body no-chat">
-          <div class="mode-toggle" role="group" aria-label="Read mode">
+        <div class="body">
+          <div class="mode-toggle" role="group" aria-label="Manuscript mode">
             <button type="button" class="on" data-go="K">Chapters</button>
             <button type="button" data-go="K2">Full story</button>
+            <button type="button" data-go="Kn">Notes</button>
           </div>
-          <p class="lede">Saved chapters only (after Save Chapter). Working segments stay in Chapter. No chat.</p>
+          <p class="lede">Saved chapters only. Chat asks saved text (not working, not Continuity). Paste <span class="note-tag">@note12</span> into beat briefs from the Notes tab.</p>
           <button class="btn lg" data-go="K3">+ Add existing chapter</button>
 
           <article class="ms-chapter" style="margin-top:0.75rem">
@@ -471,6 +476,78 @@
         </div>
       </section>
 
+      <!-- Kn Manuscript · Notes -->
+      <section class="screen" data-screen="Kn" data-chat-scope="Manuscript" aria-label="Manuscript notes">
+        <div class="topbar">
+          <div style="min-width:0">
+            <div class="brand">The Red Ledger</div>
+            <div class="brand-sub">Manuscript · Notes</div>
+          </div>
+          <div class="topbar-actions">
+            <span class="save-state"><span class="dot"></span> Saved</span>
+          </div>
+        </div>
+        <div class="body">
+          <div class="mode-toggle" role="group" aria-label="Manuscript mode">
+            <button type="button" data-go="K">Chapters</button>
+            <button type="button" data-go="K2">Full story</button>
+            <button type="button" class="on" data-go="Kn">Notes</button>
+          </div>
+          <p class="lede"><em>for/in chapter N</em> → chapter; else Overall. Instant Create/Add/Save/Make a note… · Update note @note…. AI confirms; this tab scrolls to the note. Trash removes. Missing tags ignored at Draft.</p>
+          <div class="notes-view-toggle" role="group" style="margin-bottom:0.45rem">
+            <button type="button" class="on" data-notes-view="timeline">Timeline</button>
+            <button type="button" data-notes-view="list">All</button>
+          </div>
+          <div class="notes-search-row" style="margin-bottom:0.55rem">
+            <input class="field-input" type="search" placeholder="AI search notes…" id="mNotesSearch" />
+            <button type="button" class="btn">Go</button>
+          </div>
+          <button type="button" class="btn primary lg" data-open="mAddNote" style="margin-bottom:0.75rem">+ Add note</button>
+
+          <div data-notes-panel="timeline">
+            <div class="notes-chapter-label">Overall</div>
+            <article class="note-card">
+              <div class="note-card-head"><span class="note-id">@note7</span><button type="button" class="note-trash" data-open="mDeleteNote" data-note-id="@note7" aria-label="Remove @note7" title="Remove note">🗑</button></div>
+              <div class="note-title">Tone: rain / archive hush</div><p class="note-body">Sensory through-line — wet paper, salt, iron.</p>
+            </article>
+            <div class="notes-chapter-label">Ch 1 — Opening wound</div>
+            <article class="note-card">
+              <div class="note-card-head"><span class="note-id">@note12</span><button type="button" class="note-trash" data-open="mDeleteNote" data-note-id="@note12" aria-label="Remove @note12" title="Remove note">🗑</button></div>
+              <div class="note-title">Brother erased overnight</div><p class="note-body">Cover story for Kael: curiosity, not panic.</p>
+            </article>
+            <div class="notes-chapter-label">Ch 2 — False credentials</div>
+            <article class="note-card">
+              <div class="note-card-head"><span class="note-id">@note18</span><button type="button" class="note-trash" data-open="mDeleteNote" data-note-id="@note18" aria-label="Remove @note18" title="Remove note">🗑</button></div>
+              <div class="note-title">Badge “almost her”</div><p class="note-body">Almost is the point.</p>
+            </article>
+            <article class="note-card">
+              <div class="note-card-head"><span class="note-id">@note21</span><button type="button" class="note-trash" data-open="mDeleteNote" data-note-id="@note21" aria-label="Remove @note21" title="Remove note">🗑</button></div>
+              <div class="note-title">Kael ignorant of rewrite</div><p class="note-body">As of saved Ch 2, Kael doesn’t know.</p>
+            </article>
+            <div class="notes-chapter-label">Ch 3 — The second page</div>
+            <p class="note">No notes tagged here yet.</p>
+          </div>
+          <div class="hidden" data-notes-panel="list">
+            <article class="note-card">
+              <div class="note-card-head"><span class="note-id">@note21</span><button type="button" class="note-trash" data-open="mDeleteNote" data-note-id="@note21" aria-label="Remove @note21" title="Remove note">🗑</button></div>
+              <div class="note-title">Kael ignorant of rewrite</div><div class="note-meta">Ch 2</div>
+            </article>
+            <article class="note-card">
+              <div class="note-card-head"><span class="note-id">@note18</span><button type="button" class="note-trash" data-open="mDeleteNote" data-note-id="@note18" aria-label="Remove @note18" title="Remove note">🗑</button></div>
+              <div class="note-title">Badge “almost her”</div><div class="note-meta">Ch 2</div>
+            </article>
+            <article class="note-card">
+              <div class="note-card-head"><span class="note-id">@note12</span><button type="button" class="note-trash" data-open="mDeleteNote" data-note-id="@note12" aria-label="Remove @note12" title="Remove note">🗑</button></div>
+              <div class="note-title">Brother erased overnight</div><div class="note-meta">Ch 1</div>
+            </article>
+            <article class="note-card">
+              <div class="note-card-head"><span class="note-id">@note7</span><button type="button" class="note-trash" data-open="mDeleteNote" data-note-id="@note7" aria-label="Remove @note7" title="Remove note">🗑</button></div>
+              <div class="note-title">Tone: rain / archive hush</div><div class="note-meta">Overall</div>
+            </article>
+          </div>
+        </div>
+      </section>
+
       <!-- K2 Full Story -->
       <section class="screen no-chat-ui" data-screen="K2" aria-label="Full Story">
         <div class="topbar">
@@ -482,9 +559,10 @@
           </div>
         </div>
         <div class="body no-chat">
-          <div class="mode-toggle">
+          <div class="mode-toggle" role="group" aria-label="Manuscript mode">
             <button type="button" data-go="K">Chapters</button>
             <button type="button" class="on" data-go="K2">Full story</button>
+            <button type="button" data-go="Kn">Notes</button>
           </div>
           <div class="fs-toolbar">
             <button type="button" class="btn primary" id="fsReadAloud">Read aloud</button>
@@ -757,6 +835,38 @@
         </div>
       </div>
 
+      <div class="layer" id="mAddNote">
+        <div class="modal" role="dialog">
+          <h2>Add note</h2>
+          <p class="note">Manual create. Or chat: <em>Create / Save / Make a note of…</em>. Tag Overall or a chapter.</p>
+          <div class="field"><label>Tag</label>
+            <select class="field-input">
+              <option>Overall</option>
+              <option selected>Chapter 2 — False credentials</option>
+              <option>Chapter 1 — Opening wound</option>
+              <option>Chapter 3 — The second page</option>
+            </select>
+          </div>
+          <div class="field"><label>Title</label><input class="field-input" value="Kael ignorant of rewrite" /></div>
+          <div class="field"><label>Body</label><textarea class="field-input" rows="3">As of saved Ch 2, Kael hasn’t heard about the rewrite.</textarea></div>
+          <div class="actions">
+            <button class="btn primary" data-close data-go="Kn">Save note</button>
+            <button class="btn" data-close>Cancel</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="layer" id="mDeleteNote">
+        <div class="modal" role="dialog">
+          <h2>Remove this note?</h2>
+          <p id="mDeleteNoteBody">Remove this note? Briefs that still mention the tag won’t resolve it. AI never deletes — only you do.</p>
+          <div class="actions">
+            <button class="btn warn" data-close>Remove note</button>
+            <button class="btn" data-close>Cancel</button>
+          </div>
+        </div>
+      </div>
+
       <div class="layer" id="mMore">
         <div class="modal more-sheet" role="dialog">
           <h2>More</h2>
@@ -855,6 +965,7 @@
         { id: "G", label: "G Outline" },
         { id: "H", label: "H Chapter" },
         { id: "K", label: "K Manuscript" },
+        { id: "Kn", label: "Kn Notes" },
         { id: "K2", label: "K2 Full" },
         { id: "K3", label: "K3 Import" },
         { id: "I", label: "I Continuity" },
@@ -874,7 +985,7 @@
       });
       const hint = document.createElement("span");
       hint.className = "hint";
-      hint.textContent = "Happy path: B → E → F → G → H (Plan→Write) → Save Chapter → K";
+      hint.textContent = "K Chapters · K2 Full · Kn Notes · @note in briefs";
       reviewer.appendChild(hint);
 
       const chatByScope = {
@@ -907,7 +1018,19 @@
           hint: "Beat plan · then Apply",
           log: [
             ["you", "From the chapter summary: night stacks, mentor near miss, second page…"],
-            ["ai", "Proposed 5 ordered beats. Apply, then Write segments."],
+            ["ai", "Proposed 5 ordered beats. Apply, then Write segments. Paste @note tags into briefs."],
+          ],
+        },
+        Manuscript: {
+          apply: null,
+          hint: "Create/Add/Save/Make a note… · for/in chapter N · Update note @note…",
+          log: [
+            ["you", "By end of Ch 2, does Kael know about the ledger rewrite?"],
+            ["ai", "Saved Ch 2: badge only. I won’t create a note unless you say Create / Add / Save / Make a note…"],
+            ["you", "Make a note for chapter 2 — Kael doesn’t know yet."],
+            ["ai", "Created @note21 · Ch 2 — Kael ignorant of rewrite. (Scrolls to it if Notes is open.)"],
+            ["you", "Update note @note18 — almost is the point."],
+            ["ai", "Updated @note18. Trash removes notes — I never delete."],
           ],
         },
       };
@@ -921,7 +1044,13 @@
         const cfg = chatByScope[scope] || chatByScope.Intake;
         document.getElementById("dockScope").textContent = scope;
         document.getElementById("sheetScope").textContent = scope;
-        document.getElementById("applyBtn").textContent = cfg.apply;
+        const applyBtn = document.getElementById("applyBtn");
+        if (cfg.apply) {
+          applyBtn.hidden = false;
+          applyBtn.textContent = cfg.apply;
+        } else {
+          applyBtn.hidden = true;
+        }
         const log = document.getElementById("chatLog");
         log.innerHTML = cfg.log
           .map(([who, text]) => `<div class="bubble ${who}"><span class="who">${who === "you" ? "You" : "AI"}</span>${text}</div>`)
@@ -939,7 +1068,7 @@
         phone.classList.toggle("no-chat-ui", noChat);
 
         document.querySelectorAll("#tabbar button[data-tab]").forEach((b) => {
-          const onMs = (id === "K2" || id === "K3") && b.dataset.tab === "K";
+          const onMs = (id === "K2" || id === "K3" || id === "Kn") && b.dataset.tab === "K";
           b.classList.toggle("on", b.dataset.tab === id || onMs);
         });
         if (["I", "L", "J"].includes(id)) {
@@ -958,7 +1087,7 @@
         closeChat();
         document.querySelectorAll(".layer.open").forEach((l) => l.classList.remove("open"));
 
-        if (["E", "F", "G", "H", "K", "K2", "K3", "I", "L"].includes(id)) unlocked = true;
+        if (["E", "F", "G", "H", "K", "Kn", "K2", "K3", "I", "L"].includes(id)) unlocked = true;
         if (["A", "A2", "B", "B2", "C", "C2", "W"].includes(id)) unlocked = false;
 
         const scope = screen.dataset.chatScope;
@@ -977,7 +1106,7 @@
           if (opts.from) chapterReturn = opts.from;
           document.getElementById("chapterBack").dataset.go = chapterReturn;
           document.getElementById("chapterBack").textContent =
-            chapterReturn === "K" ? "← Manuscript" : "← Outline";
+            chapterReturn === "K" || chapterReturn === "Kn" ? "← Manuscript" : "← Outline";
         }
 
         if (id === "J") {
@@ -1117,12 +1246,33 @@
           closeChat();
           return;
         }
+        const notesView = e.target.closest("[data-notes-view]");
+        if (notesView) {
+          const root = notesView.closest(".screen") || document;
+          const mode = notesView.getAttribute("data-notes-view");
+          root.querySelectorAll("[data-notes-view]").forEach((b) => {
+            b.classList.toggle("on", b === notesView);
+          });
+          root.querySelectorAll("[data-notes-panel]").forEach((p) => {
+            p.classList.toggle("hidden", p.getAttribute("data-notes-panel") !== mode);
+          });
+          return;
+        }
 
         const open = e.target.closest("[data-open]");
         if (open) {
           document.getElementById("writeMoreMenu")?.classList.remove("open");
           const layer = document.getElementById(open.dataset.open);
-          if (layer) layer.classList.add("open");
+          if (layer) {
+            if (open.dataset.open === "mDeleteNote") {
+              const nid = open.getAttribute("data-note-id") || "this note";
+              const body = document.getElementById("mDeleteNoteBody");
+              if (body) {
+                body.innerHTML = "Remove <strong>" + nid + "</strong>? Briefs that still mention the tag won’t resolve it. AI never deletes — only you do.";
+              }
+            }
+            layer.classList.add("open");
+          }
           return;
         }
         const closeBtn = e.target.closest("[data-close]");

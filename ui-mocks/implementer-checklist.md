@@ -23,9 +23,11 @@ Do not treat `story-builder-ui-sketch.html` as final visuals.
 
 - [ ] Left column ~340px docked; sticky compose (min ~4 lines, resizable)
 - [ ] **Expand chat / Dock chat** — drawer overlays form (~740px / 78%); taller compose; scrim click docks
-- [ ] Scope label (`Intake`, `Cast`, `Outline`, `Chapter N`, `Continuity`)
+- [ ] Scope label (`Intake`, `Cast`, `Outline`, `Chapter N`, `Manuscript`)
 - [ ] Message bubbles (you / AI); thread per section/chapter
-- [ ] Send + section-specific **Apply** action
+- [ ] Send + section-specific **Apply** (none on Manuscript — phrase-driven notes)
+- [ ] Manuscript modes: Chapters | Full story | Notes (desktop = mobile)
+- [ ] Notes: instant Create/Add/Save/Make a note… (for/in chapter N else Overall); Update note @note…; AI confirms + scroll; trash; missing @note ignored; no cap
 - [ ] **AI status** on chat compose (app.md §8.5): Connecting → Loading model on PC (elapsed) → Replying/Drafting (stream + elapsed) → Done/Error; **Stop**; disable Send while busy
 - [ ] Stream responses; time-to-first-token drives “Loading model…” copy (cold load ~20–40s)
 - [ ] **Context meter** — bar + token estimate vs job window; OK / warn (~70%) / critical (~90%); icon + text
@@ -59,7 +61,7 @@ Do not treat `story-builder-ui-sketch.html` as final visuals.
 | F | Cast | List + sheet; **Add** / select to edit (autosave) / **Remove** (confirm); 3–6 guidance without nag |
 | G | Outline | Add / insert / move / auto-renumber / Open / **Delete** (confirm → outline + manuscript + summary); Purpose, Turn, Hook, Subplot tags = multi-line |
 | H | Chapter | Stages; Write primary; Paste/Continue/Versions secondary |
-| K | Manuscript | Collapsed chapters; **Read aloud** per official chapter; gap blocks; Edit → Save/Cancel back; no chat |
+| K / K2 / Kn | Manuscript modes | **Chapters \| Full story \| Notes**; AI on Chapters+Notes (saved only); Notes timeline/search/add/trash; `@note` in briefs → Draft (missing = ignore) |
 | K2 | Import | Position + paste → Save into Manuscript |
 | I | Continuity | Rolling notes; summaries after Save chapter; Regenerate |
 | L | AI log | Thread filter; expand pack/response; unlocked only |

@@ -48,6 +48,7 @@ class StoryService:
                     "active": r.active,
                     "unlocked": store.is_unlocked(r.story_id),
                     "display_label": self._display_label(r),
+                    "list_label": (r.list_label or "").strip() or None,
                     "passwordless": bool(r.passwordless),
                 }
             )
@@ -55,11 +56,28 @@ class StoryService:
 
     @staticmethod
     def _display_label(r: StoryRecord) -> str:
-        # Password stories: never leak title while locked.
-        if not r.passwordless:
-            return "Locked story"
+        # Plaintext registry list_label only — never the encrypted working title.
         label = (r.list_label or "").strip()
-        return label or "Untitled story"
+        if label:
+            return label
+        if r.passwordless:
+            return "Untitled story"
+        return "Locked story"
+
+    def set_list_label(self, story_id: str, label: str | None) -> dict[str, Any]:
+        """Set plaintext home-list name (outside the vault; visible while locked)."""
+        record = self.registry.get(story_id)
+        if record is None:
+            raise NotFoundError("story not found")
+        text = (label or "").strip() or None
+        self.registry.set_list_label(story_id, text)
+        record = self.registry.get(story_id)
+        assert record is not None
+        return {
+            "id": story_id,
+            "list_label": text,
+            "display_label": self._display_label(record),
+        }
 
     def sync_passwordless_list_label(
         self, story_id: str, canon: dict[str, Any] | None = None
@@ -127,10 +145,12 @@ class StoryService:
             raise
 
         label = (list_label or "").strip()
-        if passwordless and label:
+        if label:
+            # Plaintext home-list name for password and passwordless stories.
             self.registry.set_list_label(record.story_id, label)
             try:
-                db.update_canon({"list_label": label, "working_title": label})
+                # Seed encrypted working title only when empty — list name stays separate.
+                db.update_canon({"working_title": label})
             except Exception:
                 pass
 

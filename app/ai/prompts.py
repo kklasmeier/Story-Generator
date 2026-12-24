@@ -128,6 +128,15 @@ JOB_ADDENDA: dict[str, str] = {
         "brief should usually be multi-line / bulleted — NOT a single vague sentence. "
         "notes = optional Keep-going reminders only (omit if none). No markdown fences."
     ),
+    "write_segment_chat": (
+        "Conversational writing help for THIS beat only. "
+        "Help with rewording, dialogue polish, continuity questions, and craft advice. "
+        "When the writer asks to reword a sentence or passage, suggest alternatives IN CHAT "
+        "(optionally quote before/after). "
+        "Do NOT return a full replacement of the segment prose. "
+        "The editor changes only when they use Draft / Continue / Apply revision / Rewrite selection — "
+        "never from ordinary chat Send."
+    ),
     "write_segment": (
         "Write readable literary prose for THIS beat only, using the beat brief and prior "
         "segment summaries (not prior prose). Dramatize the brief fully — it may be multi-sentence "
@@ -160,8 +169,32 @@ JOB_ADDENDA: dict[str, str] = {
         "Capture what happened and state changes that later beats need. No prose dump."
     ),
     "continuity_update": (
-        "After Save Chapter: return ONLY JSON ContinuityUpdate with updated rolling_notes "
-        "and character_evolution entries (as of end of this chapter) for each cast member. "
+        "After Save Chapter: return ONLY JSON ContinuityUpdate. "
+        "PURPOSE: durable FACT memory for later chapters — not a mood diary.\n"
+        "rolling_notes = COMPLETE cumulative book bible. Keep every prior fact from the pack's "
+        "rolling_notes that is still true; ADD concrete facts from the chapter just saved. "
+        "Prefer bullets / short labeled lines. MUST capture when present:\n"
+        "- Inventory / props: who acquired, bought, found, lost, or now holds WHAT (name the items), "
+        "where (store/place), from whom.\n"
+        "- Places: locations visited or established; what happened there.\n"
+        "- First meetings: who met whom for the first time, where, and what they learned / agreed.\n"
+        "- Prior contact: what people last talked about or did together (decisions, secrets shared, "
+        "promises, fights) — not just how they felt.\n"
+        "- Knowledge / secrets: who knows what; open threads; injuries; time/day markers.\n"
+        "FORBIDDEN as the main content of rolling_notes: vague emotion-only lines "
+        "(\"Jenny felt sad\", \"tension in the air\") with no facts. Feelings belong in "
+        "character_evolution, and even there pair them with knowledge/relationship/inventory shifts.\n"
+        "Do NOT shrink prior notes to a few lines — expand/preserve. Use mode \"replace\".\n"
+        "character_evolution = one object PER cast member in cast_list (character_id + name). "
+        "Carry forward prior evolution; update who they are NOW: knowledge, relationships, "
+        "obligations, wounds, what they carry, and attitude. Never omit a cast member.\n"
+        "new_characters = CRITICAL: scan the assembled chapter for every person who is "
+        "addressed by name, speaks, or is introduced (e.g. \"Hey, Fifi!\", "
+        "\"girlfriend, Susan\", \"Susan's Secrets\"). Anyone NOT already in cast_list "
+        "(match by name) MUST appear here — missing new people is a failure. "
+        "One object each: name (required), role, personality, relationships, "
+        "and first_met (where/how they were introduced and what was established). "
+        "Empty array only if truly no new people. Do not re-list existing cast. "
         "Factual; no manuscript rewrite."
     ),
     "refresh_chapter_summary": (
@@ -283,6 +316,22 @@ JSON_SCHEMAS: dict[str, dict] = {
                         "evolution": {"type": "string"},
                     },
                     "required": ["evolution"],
+                    "additionalProperties": False,
+                },
+            },
+            "new_characters": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "name": {"type": "string"},
+                        "nicknames": {"type": "string"},
+                        "role": {"type": "string"},
+                        "personality": {"type": "string"},
+                        "relationships": {"type": "string"},
+                        "first_met": {"type": "string"},
+                    },
+                    "required": ["name"],
                     "additionalProperties": False,
                 },
             },

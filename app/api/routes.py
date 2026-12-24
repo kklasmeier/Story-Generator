@@ -206,6 +206,19 @@ def list_stories(
     return {"stories": story_service.list_stories(include_inactive=include_inactive)}
 
 
+class ListLabelBody(BaseModel):
+    list_label: Optional[str] = None
+
+
+@router.put("/stories/{story_id}/list-label")
+def put_list_label(story_id: str, body: ListLabelBody) -> dict[str, Any]:
+    """Plaintext home-list name — visible while locked; separate from working title."""
+    try:
+        return story_service.set_list_label(story_id, body.list_label)
+    except (ValidationError, AuthError, NotFoundError) as exc:
+        raise _http(exc) from exc
+
+
 @router.post("/stories", status_code=201)
 def create_story(body: CreateStoryBody) -> dict[str, Any]:
     try:

@@ -627,8 +627,8 @@
               <h2 style="font-family:var(--font-prose);font-size:1.25rem;margin:0 0 0.35rem">Plan beats</h2>
               <ol class="how-list">
                 <li>Chapter summary (from Outline) fuels beat proposals — chat → <strong>Apply beats to list</strong>, or add by hand.</li>
-                <li>Reorder beats = reading order of the chapter.</li>
-                <li>When the list looks right → <strong>Write segments</strong>.</li>
+                <li>Paste Manuscript research tags like <span class="note-tag">@note12</span> into a <strong>brief</strong> — Draft resolves those notes as reference (no separate attach field).</li>
+                <li>Reorder beats = reading order of the chapter. When the list looks right → <strong>Write segments</strong>.</li>
               </ol>
               <div class="panel">
                 <div class="lbl" style="margin-bottom:0.55rem"><span style="text-transform:uppercase;letter-spacing:0.05em;font-weight:600;font-size:0.78rem;color:var(--muted)">Chapter summary (from Outline)</span></div>
@@ -662,7 +662,11 @@
                   <div class="beat-ord">3</div>
                   <div class="beat-body">
                     <div class="field" style="margin:0"><label>Label</label><input class="field-input" value="Mentor nearby" /></div>
-                    <div class="field" style="margin:0.35rem 0 0"><label>Brief</label><textarea class="field-input" rows="2" style="min-height:3rem;resize:vertical">They hear her old mentor’s voice in an adjacent bay; freeze; near miss without abstract panic.</textarea></div>
+                    <div class="field" style="margin:0.35rem 0 0"><label>Brief</label><textarea class="field-input" rows="2" style="min-height:3rem;resize:vertical">They hear her old mentor’s voice in an adjacent bay; freeze; near miss without abstract panic. @note12</textarea></div>
+                    <div class="brief-note-tools">
+                      <button type="button" class="btn" title="Insert a Manuscript note tag into this brief">Insert @note…</button>
+                      <span class="note" style="margin:0;font-size:0.72rem">Draft will load <span class="note-tag">@note12</span> (Brother erased overnight).</span>
+                    </div>
                   </div>
                   <div class="list-actions">
                     <button class="btn">↑</button><button class="btn">↓</button><button class="btn warn">Delete…</button>
@@ -672,7 +676,11 @@
                   <div class="beat-ord">4</div>
                   <div class="beat-body">
                     <div class="field" style="margin:0"><label>Label</label><input class="field-input" value="Trust Kael" /></div>
-                    <div class="field" style="margin:0.35rem 0 0"><label>Brief</label><textarea class="field-input" rows="2" style="min-height:3rem;resize:vertical">Mara chooses to trust Kael anyway — a spoken decision with cost, not a summary line.</textarea></div>
+                    <div class="field" style="margin:0.35rem 0 0"><label>Brief</label><textarea class="field-input" rows="2" style="min-height:3rem;resize:vertical">Mara chooses to trust Kael anyway — a spoken decision with cost, not a summary line. @note21 @note7</textarea></div>
+                    <div class="brief-note-tools">
+                      <button type="button" class="btn">Insert @note…</button>
+                      <span class="note" style="margin:0;font-size:0.72rem">Two tags → both notes land in this segment’s Draft pack.</span>
+                    </div>
                   </div>
                   <div class="list-actions">
                     <button class="btn">↑</button><button class="btn">↓</button><button class="btn warn">Delete…</button>
@@ -715,7 +723,10 @@
                 <div>
                   <div class="lbl" style="margin:0 0 0.2rem"><span style="text-transform:uppercase;letter-spacing:0.05em;font-weight:600;font-size:0.72rem;color:var(--muted)">This beat’s plan</span></div>
                   <strong>3. Mentor nearby</strong>
-                  <p class="note" style="margin:0.25rem 0 0">They hear her old mentor’s voice in an adjacent bay; freeze; near miss without abstract panic.</p>
+                  <p class="note" style="margin:0.25rem 0 0">They hear her old mentor’s voice in an adjacent bay; freeze; near miss without abstract panic. <span class="note-tag">@note12</span></p>
+                  <div class="note-ref-bar">
+                    <strong>Reference from brief · @note12</strong> — Brother erased overnight (Ch 1): Mara practices a cover story for Kael: curiosity, not panic. Useful when trust is tested later.
+                  </div>
                 </div>
               </div>
 
@@ -792,8 +803,8 @@
       </div>
     </section>
 
-    <!-- K Manuscript -->
-    <section class="screen" data-screen="K" aria-label="Manuscript">
+    <!-- K Manuscript · Chapters -->
+    <section class="screen" data-screen="K" aria-label="Manuscript chapters">
       <div class="frame">
         <div class="chrome">
           <div class="brand-block">
@@ -816,70 +827,290 @@
           </div>
           <div class="chrome-actions">
             <span class="save-state"><span class="dot"></span> Saved</span>
-            <button class="btn primary" data-go="K2">+ Add existing chapter</button>
+            <button class="btn primary" data-go="K3">+ Add existing chapter</button>
             <span class="badge unlocked"><span aria-hidden="true">◇</span> Unlocked</span>
             <button class="btn warn" data-go="W">Lock</button>
           </div>
         </div>
-        <div class="manuscript">
-          <p class="lede"><strong>Full story</strong> — only chapters after <strong>Save chapter</strong>, in outline order. Working drafts live in Chapter workspace (segments appended). No chat here.</p>
-
-          <article class="chapter-block" data-ms-chapter>
-            <header>
-              <button type="button" class="ms-toggle" aria-expanded="false" data-ms-toggle>
-                <span class="ms-chevron" aria-hidden="true">▸</span>
-                <span class="ms-title">Chapter 1 — Opening wound</span>
-              </button>
-              <div class="ms-actions">
-                <button type="button" class="btn" title="Read this chapter aloud via Kokoro on the PC">Read aloud</button>
-                <button class="btn" data-go="H" data-chapter-return="K" data-open-hstep="write" data-chapter-title="Opening wound" data-chapter-label="Chapter 1">Edit</button>
-              </div>
-            </header>
-            <div class="ms-preview note">Mara wakes to find her brother erased from the civic index…</div>
-            <div class="prose" hidden>
-              <p>The first rain of the season found Mara already awake, counting the lies she would need by noon. Her brother’s name had left the civic index overnight — not deleted with a flourish, just quietly absent, as if he had never owed rent or blood.</p>
-              <p>She walked the market before the stalls opened, practicing the story she would tell Kael: curiosity, not panic. The salt air did not help. Nothing did.</p>
-              <p class="note" style="margin-top:0.75rem">While reading aloud: status shows “Speaking chapter 1… · Stop” (Pi proxies text to Kokoro on the PC).</p>
-            </div>
-          </article>
-
-          <article class="chapter-block" data-ms-chapter>
-            <header>
-              <button type="button" class="ms-toggle" aria-expanded="false" data-ms-toggle>
-                <span class="ms-chevron" aria-hidden="true">▸</span>
-                <span class="ms-title">Chapter 2 — False credentials</span>
-              </button>
-              <div class="ms-actions">
-                <button type="button" class="btn" title="Read this chapter aloud via Kokoro on the PC">Read aloud</button>
-                <button class="btn" data-go="H" data-chapter-return="K" data-open-hstep="write" data-chapter-title="False credentials" data-chapter-label="Chapter 2">Edit</button>
-              </div>
-            </header>
-            <div class="ms-preview note">Kael slides a forged badge across the table…</div>
-            <div class="prose" hidden>
-              <p>Kael’s smile arrived before he did. He slid a damp badge across the café table and said, without looking at it, that the archive preferred people who already looked like they belonged.</p>
-              <p>Mara took it. The photo was almost her. Almost was the point.</p>
-            </div>
-          </article>
-
-          <div class="gap-block">
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:0.75rem;flex-wrap:wrap">
-              <div>
-                <strong>Chapter 3 — The second page</strong>
-                <div class="note" style="margin:0.2rem 0 0">Working segments exist in Chapter — not Saved, so it does not appear in Full story yet.</div>
-              </div>
-              <div style="display:flex;gap:0.35rem;flex-wrap:wrap">
-                <span class="badge gap">Not saved</span>
-                <button class="btn primary" data-go="H" data-chapter-return="K" data-open-hstep="write" data-chapter-title="The second page" data-chapter-label="Chapter 3">Open working chapter</button>
+        <div class="ms-workspace split">
+          <button type="button" class="chat-scrim" data-chat-dock aria-label="Dock chat and return to form"></button>
+          <aside class="chat-panel">
+            <div class="chat-head">
+              <span>AI chat · scope: <strong>Manuscript</strong></span>
+              <div class="chat-head-actions">
+                <button type="button" class="btn" data-chat-expand title="Pull chat over the reading pane">Expand chat</button>
               </div>
             </div>
-          </div>
-          <p class="note" style="margin-top:1.25rem">Reorder on Outline reshuffles everything here — including imported chapters.</p>
+            <div class="chat-log">
+              <div class="bubble you"><span class="who">You</span> By the end of chapter 2, does Kael already know about the ledger rewrite?</div>
+              <div class="bubble ai"><span class="who">AI</span> In <em>saved</em> Chapter 2 he only supplies the forged badge — no ledger talk yet. I won’t create a note unless you say <em>Create / Add / Save / Make a note…</em></div>
+              <div class="bubble you"><span class="who">You</span> Make a note for chapter 2 — Kael doesn’t know yet.</div>
+              <div class="bubble ai"><span class="who">AI</span> Created <span class="note-tag">@note21</span> · Ch 2 — <strong>Kael ignorant of rewrite</strong>.
+                <div class="inline-actions">
+                  <button type="button" class="btn" data-go="Kn" data-scroll-note="note21">View in Notes</button>
+                </div>
+              </div>
+              <div class="bubble you"><span class="who">You</span> Update note @note18 — the badge photo is deliberately almost her; almost is the point.</div>
+              <div class="bubble ai"><span class="who">AI</span> Updated <span class="note-tag">@note18</span>. If Notes is open, that card is scrolled into view.</div>
+            </div>
+            <div class="chat-compose">
+              <p class="compose-hint">Saved manuscript only. <strong>Create / Add / Save / Make a note…</strong> (+ optional <em>for/in chapter N</em> → else Overall). <strong>Update note @note…</strong> to change. Trash to remove.</p>
+              <div class="compose-row">
+                <div class="field-input compose-input" contenteditable="true" spellcheck="true">Ask about saved chapters — or Create / Update a note…</div>
+                <button class="btn primary">Send</button>
+              </div>
+              <div class="meter" aria-live="polite">
+                <div class="meter-bar"><span style="width:36%"></span></div>
+                <span><span class="meter-icon">●</span> Pack ~1.8k / 8,192 · OK (saved chapters only)</span>
+              </div>
+            </div>
+          </aside>
+          <main class="manuscript work">
+            <div class="mode-toggle" role="group" aria-label="Manuscript mode">
+              <button type="button" class="on" data-go="K">Chapters</button>
+              <button type="button" data-go="K2">Full story</button>
+              <button type="button" data-go="Kn">Notes</button>
+            </div>
+            <p class="lede">Saved chapters only. Working drafts stay in Chapter. Paste <span class="note-tag">@note12</span> into beat briefs from the Notes tab.</p>
+            <button class="btn" data-go="K3" style="margin-bottom:0.85rem">+ Add existing chapter</button>
+
+            <article class="chapter-block" data-ms-chapter>
+              <header>
+                <button type="button" class="ms-toggle" aria-expanded="false" data-ms-toggle>
+                  <span class="ms-chevron" aria-hidden="true">▸</span>
+                  <span class="ms-title">Chapter 1 — Opening wound</span>
+                </button>
+                <div class="ms-actions">
+                  <button type="button" class="btn">Read aloud</button>
+                  <button class="btn" data-go="H" data-chapter-return="K" data-open-hstep="write" data-chapter-title="Opening wound" data-chapter-label="Chapter 1">Edit</button>
+                </div>
+              </header>
+              <div class="ms-preview note">Mara wakes to find her brother erased from the civic index…</div>
+              <div class="prose" hidden>
+                <p>The first rain of the season found Mara already awake, counting the lies she would need by noon. Her brother’s name had left the civic index overnight — not deleted with a flourish, just quietly absent, as if he had never owed rent or blood.</p>
+              </div>
+            </article>
+
+            <article class="chapter-block" data-ms-chapter>
+              <header>
+                <button type="button" class="ms-toggle" aria-expanded="false" data-ms-toggle>
+                  <span class="ms-chevron" aria-hidden="true">▸</span>
+                  <span class="ms-title">Chapter 2 — False credentials</span>
+                </button>
+                <div class="ms-actions">
+                  <button type="button" class="btn">Read aloud</button>
+                  <button class="btn" data-go="H" data-chapter-return="K" data-open-hstep="write" data-chapter-title="False credentials" data-chapter-label="Chapter 2">Edit</button>
+                </div>
+              </header>
+              <div class="ms-preview note">Kael slides a forged badge across the table…</div>
+              <div class="prose" hidden>
+                <p>Kael’s smile arrived before he did. He slid a damp badge across the café table and said the archive preferred people who already looked like they belonged.</p>
+              </div>
+            </article>
+
+            <div class="gap-block">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:0.75rem;flex-wrap:wrap">
+                <div>
+                  <strong>Chapter 3 — The second page</strong>
+                  <div class="note" style="margin:0.2rem 0 0">Not Saved — absent from Full story. Manuscript AI cannot read it.</div>
+                </div>
+                <div style="display:flex;gap:0.35rem;flex-wrap:wrap">
+                  <span class="badge gap">Not saved</span>
+                  <button class="btn primary" data-go="H" data-chapter-return="K" data-open-hstep="write" data-chapter-title="The second page" data-chapter-label="Chapter 3">Open working chapter</button>
+                </div>
+              </div>
+            </div>
+          </main>
         </div>
       </div>
     </section>
 
-    <!-- K2 Import -->
-    <section class="screen" data-screen="K2" aria-label="Import chapter">
+    <!-- K2 Manuscript · Full story -->
+    <section class="screen" data-screen="K2" aria-label="Manuscript full story">
+      <div class="frame">
+        <div class="chrome">
+          <div class="brand-block">
+            <div class="brand">The Red Ledger</div>
+            <nav class="shell-nav">
+              <button class="nav-link" data-go="E">Intake</button>
+              <button class="nav-link" data-go="F">Cast</button>
+              <button class="nav-link" data-go="G">Outline</button>
+              <button class="nav-link on" data-go="K">Manuscript</button>
+              <span class="sep"></span>
+              <div class="more-wrap">
+                <button class="nav-link" data-more>More ▾</button>
+                <div class="more-menu">
+                  <button data-go="I">Continuity</button>
+                  <button data-go="L">AI log</button>
+                  <button data-go="J">Settings</button>
+                </div>
+              </div>
+            </nav>
+          </div>
+          <div class="chrome-actions">
+            <span class="save-state"><span class="dot"></span> Saved</span>
+            <span class="badge unlocked"><span aria-hidden="true">◇</span> Unlocked</span>
+            <button class="btn warn" data-go="W">Lock</button>
+          </div>
+        </div>
+        <div class="body-pad">
+          <div class="mode-toggle" role="group" aria-label="Manuscript mode">
+            <button type="button" data-go="K">Chapters</button>
+            <button type="button" class="on" data-go="K2">Full story</button>
+            <button type="button" data-go="Kn">Notes</button>
+          </div>
+          <div style="display:flex;gap:0.4rem;flex-wrap:wrap;margin-bottom:0.75rem">
+            <button type="button" class="btn primary">Read aloud</button>
+            <button type="button" class="btn">Stop</button>
+          </div>
+          <p class="lede">Continuous read in outline order. Gaps omitted. No chat on Full story — use Chapters or Notes.</p>
+          <div class="prose" style="max-width:40rem">
+            <h3 style="font-family:var(--font-prose)">Chapter 1 — Opening wound</h3>
+            <p>The first rain of the season found Mara already awake, counting the lies she would need by noon. Her brother’s name had left the civic index overnight — not deleted with a flourish, just quietly absent, as if he had never owed rent or blood.</p>
+            <h3 style="font-family:var(--font-prose)">Chapter 2 — False credentials</h3>
+            <p>Kael’s smile arrived before he did. He slid a damp badge across the café table and said, without looking at it, that the archive preferred people who already looked like they belonged.</p>
+            <p class="note">Chapter 3 has no official prose yet — skipped.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Kn Manuscript · Notes -->
+    <section class="screen" data-screen="Kn" aria-label="Manuscript notes">
+      <div class="frame">
+        <div class="chrome">
+          <div class="brand-block">
+            <div class="brand">The Red Ledger</div>
+            <nav class="shell-nav">
+              <button class="nav-link" data-go="E">Intake</button>
+              <button class="nav-link" data-go="F">Cast</button>
+              <button class="nav-link" data-go="G">Outline</button>
+              <button class="nav-link on" data-go="K">Manuscript</button>
+              <span class="sep"></span>
+              <div class="more-wrap">
+                <button class="nav-link" data-more>More ▾</button>
+                <div class="more-menu">
+                  <button data-go="I">Continuity</button>
+                  <button data-go="L">AI log</button>
+                  <button data-go="J">Settings</button>
+                </div>
+              </div>
+            </nav>
+          </div>
+          <div class="chrome-actions">
+            <span class="save-state"><span class="dot"></span> Saved</span>
+            <span class="badge unlocked"><span aria-hidden="true">◇</span> Unlocked</span>
+            <button class="btn warn" data-go="W">Lock</button>
+          </div>
+        </div>
+        <div class="ms-workspace split">
+          <button type="button" class="chat-scrim" data-chat-dock aria-label="Dock chat and return to form"></button>
+          <aside class="chat-panel">
+            <div class="chat-head">
+              <span>AI chat · scope: <strong>Manuscript</strong></span>
+              <div class="chat-head-actions">
+                <button type="button" class="btn" data-chat-expand>Expand chat</button>
+              </div>
+            </div>
+            <div class="chat-log">
+              <div class="bubble you"><span class="who">You</span> Make a note for chapter 2 — Kael doesn’t know yet.</div>
+              <div class="bubble ai"><span class="who">AI</span> Created <span class="note-tag">@note21</span> · Ch 2 — <strong>Kael ignorant of rewrite</strong>. Scrolled to it in the list.</div>
+              <div class="bubble you"><span class="who">You</span> Save a note — keep the rain / archive hush tone overall.</div>
+              <div class="bubble ai"><span class="who">AI</span> Created <span class="note-tag">@note7</span> · Overall (no chapter named). Confirm: note saved.</div>
+            </div>
+            <div class="chat-compose">
+              <p class="compose-hint">Same Manuscript thread. Instant create/update; if this Notes tab is open, scroll to the note. Missing <span class="note-tag">@note</span> tags in briefs are ignored at Draft — no warning.</p>
+              <div class="compose-row">
+                <div class="field-input compose-input" contenteditable="true" spellcheck="true">Create / Update a note…</div>
+                <button class="btn primary">Send</button>
+              </div>
+              <div class="meter" aria-live="polite">
+                <div class="meter-bar"><span style="width:30%"></span></div>
+                <span>● Pack ~1.4k / 8,192 · OK</span>
+              </div>
+            </div>
+          </aside>
+          <main class="manuscript work">
+            <div class="mode-toggle" role="group" aria-label="Manuscript mode">
+              <button type="button" data-go="K">Chapters</button>
+              <button type="button" data-go="K2">Full story</button>
+              <button type="button" class="on" data-go="Kn">Notes</button>
+            </div>
+            <p class="lede">Chapter if you say <em>for/in chapter N</em>; otherwise <strong>Overall</strong>. Trash removes. No note-count cap.</p>
+            <div class="notes-view-toggle" role="group" style="margin-bottom:0.45rem">
+              <button type="button" class="on" data-notes-view="timeline">Timeline</button>
+              <button type="button" data-notes-view="list">All notes</button>
+            </div>
+            <div class="notes-search-row" style="margin-bottom:0.55rem">
+              <input class="field-input" id="notesSearch" type="search" placeholder="AI search notes… e.g. lockbox, Kael" />
+              <button type="button" class="btn">Search</button>
+            </div>
+            <button type="button" class="btn primary" data-open="mAddNote" style="margin-bottom:0.75rem">+ Add note</button>
+
+            <div class="notes-timeline" data-notes-panel="timeline">
+              <div class="notes-chapter-group">
+                <div class="notes-chapter-label"><span class="dot-mark" aria-hidden="true"></span> Overall</div>
+                <article class="note-card" id="note7">
+                  <div class="note-card-head">
+                    <span class="note-id">@note7</span>
+                    <button type="button" class="note-trash" data-open="mDeleteNote" data-note-id="@note7" aria-label="Remove @note7" title="Remove note">🗑</button>
+                  </div>
+                  <div class="note-title">Tone: rain / archive hush</div>
+                  <p class="note-body">Keep sensory through-line across chapters — wet paper, salt, iron.</p>
+                  <div class="note-meta">Overall · Save a note…</div>
+                </article>
+              </div>
+              <div class="notes-chapter-group">
+                <div class="notes-chapter-label"><span class="dot-mark" aria-hidden="true"></span> Chapter 1 — Opening wound</div>
+                <article class="note-card" id="note12">
+                  <div class="note-card-head">
+                    <span class="note-id">@note12</span>
+                    <button type="button" class="note-trash" data-open="mDeleteNote" data-note-id="@note12" aria-label="Remove @note12" title="Remove note">🗑</button>
+                  </div>
+                  <div class="note-title">Brother erased overnight</div>
+                  <p class="note-body">Mara practices a cover story for Kael: curiosity, not panic.</p>
+                  <div class="note-meta">Ch 1 · Make a note of…</div>
+                </article>
+              </div>
+              <div class="notes-chapter-group">
+                <div class="notes-chapter-label"><span class="dot-mark" aria-hidden="true"></span> Chapter 2 — False credentials</div>
+                <article class="note-card" id="note18">
+                  <div class="note-card-head">
+                    <span class="note-id">@note18</span>
+                    <button type="button" class="note-trash" data-open="mDeleteNote" data-note-id="@note18" aria-label="Remove @note18" title="Remove note">🗑</button>
+                  </div>
+                  <div class="note-title">Badge “almost her”</div>
+                  <p class="note-body">Photo is almost Mara — almost is the point.</p>
+                  <div class="note-meta">Ch 2 · Update note @note18</div>
+                </article>
+                <article class="note-card is-flash" id="note21">
+                  <div class="note-card-head">
+                    <span class="note-id">@note21</span>
+                    <button type="button" class="note-trash" data-open="mDeleteNote" data-note-id="@note21" aria-label="Remove @note21" title="Remove note">🗑</button>
+                  </div>
+                  <div class="note-title">Kael ignorant of rewrite</div>
+                  <p class="note-body">As of end of saved Ch 2, Kael has not seen or heard about the ledger alteration.</p>
+                  <div class="note-meta">Ch 2 · Make a note for chapter 2</div>
+                </article>
+              </div>
+              <div class="notes-chapter-group">
+                <div class="notes-chapter-label"><span class="dot-mark" aria-hidden="true"></span> Chapter 3 — The second page</div>
+                <p class="note" style="margin:0">No notes tagged here yet.</p>
+              </div>
+            </div>
+            <div class="notes-timeline hidden" data-notes-panel="list">
+              <article class="note-card" id="note21-list"><div class="note-card-head"><span class="note-id">@note21</span><button type="button" class="note-trash" data-open="mDeleteNote" data-note-id="@note21" aria-label="Remove @note21" title="Remove note">🗑</button></div><div class="note-title">Kael ignorant of rewrite</div><div class="note-meta">Ch 2</div></article>
+              <article class="note-card"><div class="note-card-head"><span class="note-id">@note18</span><button type="button" class="note-trash" data-open="mDeleteNote" data-note-id="@note18" aria-label="Remove @note18" title="Remove note">🗑</button></div><div class="note-title">Badge “almost her”</div><div class="note-meta">Ch 2</div></article>
+              <article class="note-card"><div class="note-card-head"><span class="note-id">@note12</span><button type="button" class="note-trash" data-open="mDeleteNote" data-note-id="@note12" aria-label="Remove @note12" title="Remove note">🗑</button></div><div class="note-title">Brother erased overnight</div><div class="note-meta">Ch 1</div></article>
+              <article class="note-card"><div class="note-card-head"><span class="note-id">@note7</span><button type="button" class="note-trash" data-open="mDeleteNote" data-note-id="@note7" aria-label="Remove @note7" title="Remove note">🗑</button></div><div class="note-title">Tone: rain / archive hush</div><div class="note-meta">Overall</div></article>
+            </div>
+          </main>
+        </div>
+      </div>
+    </section>
+
+    <!-- K3 Import -->
+    <section class="screen" data-screen="K3" aria-label="Import chapter">
       <div class="frame">
         <div class="chrome">
           <div class="brand-block">
@@ -1296,6 +1527,42 @@ user: Mara and Kael sneak…
   </div>
 
 
+  <div class="layer global" id="mAddNote">
+    <div class="modal" role="dialog" aria-labelledby="addNoteTitle" style="width:min(480px,100%)">
+      <h2 id="addNoteTitle">Add note</h2>
+      <p class="note" style="margin-top:0">Manual create. Or chat: <em>Create / Add / Save / Make a note…</em> with optional <em>for/in chapter N</em> (else Overall). Instant save; AI confirms.</p>
+      <div class="field">
+        <label>Tag</label>
+        <select class="field-input">
+          <option>Overall</option>
+          <option selected>Chapter 2 — False credentials</option>
+          <option>Chapter 1 — Opening wound</option>
+          <option>Chapter 3 — The second page</option>
+        </select>
+      </div>
+      <div class="field"><label>Title</label><input class="field-input" value="Kael ignorant of rewrite" /></div>
+      <div class="field">
+        <label>Body</label>
+        <textarea class="field-input" rows="4" style="min-height:5rem;resize:vertical">As of end of saved Ch 2, Kael has not seen or heard about the ledger alteration.</textarea>
+      </div>
+      <div class="actions">
+        <button class="btn primary" data-close data-go="Kn">Save note</button>
+        <button class="btn" data-close>Cancel</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="layer global" id="mDeleteNote">
+    <div class="modal" role="dialog" aria-labelledby="deleteNoteTitle">
+      <h2 id="deleteNoteTitle">Remove this note?</h2>
+      <p id="deleteNoteBody">Remove <strong>@note21</strong> — Kael ignorant of rewrite? Beat briefs that still mention this tag will no longer resolve it.</p>
+      <div class="actions">
+        <button class="btn warn" data-close>Remove note</button>
+        <button class="btn" data-close>Cancel</button>
+      </div>
+    </div>
+  </div>
+
   <div class="layer global" id="mContApply">
     <div class="modal" role="dialog" aria-labelledby="contApplyTitle" style="width:min(520px,100%)">
       <h2 id="contApplyTitle">Continuity after Save chapter</h2>
@@ -1465,8 +1732,10 @@ user: Mara and Kael sneak…
       { id: "F", label: "F Cast" },
       { id: "G", label: "G Outline" },
       { id: "H", label: "H Chapter" },
-      { id: "K", label: "K Manuscript" },
-      { id: "K2", label: "K2 Import" },
+      { id: "K", label: "K Chapters" },
+      { id: "K2", label: "K2 Full story" },
+      { id: "Kn", label: "Kn Notes" },
+      { id: "K3", label: "K3 Import" },
       { id: "I", label: "I Continuity" },
       { id: "L", label: "L AI log" },
       { id: "W", label: "W Idle" },
@@ -1482,8 +1751,18 @@ user: Mara and Kael sneak…
     });
     const hint = document.createElement("span");
     hint.className = "hint";
-    hint.textContent = "Desktop · segment workflow · Red Ledger";
+    hint.textContent = "Desktop · Chapters | Full story | Notes · @note in briefs";
     reviewer.appendChild(hint);
+
+    function scrollToNote(noteId) {
+      if (!noteId) return;
+      const id = noteId.replace(/^@/, "");
+      const el = document.getElementById(id) || document.getElementById(noteId);
+      if (!el) return;
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+      el.classList.add("is-flash");
+      setTimeout(() => el.classList.remove("is-flash"), 1600);
+    }
 
     /* Move format toolbar to bottom of editor so hover does not push layout */
     document.querySelectorAll(".field-rich").forEach((field) => {
@@ -1560,7 +1839,7 @@ user: Mara and Kael sneak…
       }
     }
 
-    function show(id) {
+    function show(id, opts = {}) {
       dockAllChat();
       document.querySelectorAll(".screen").forEach((el) => {
         el.classList.toggle("active", el.dataset.screen === id);
@@ -1572,6 +1851,9 @@ user: Mara and Kael sneak…
         if (id !== "I") m.classList.remove("open");
       });
       window.scrollTo(0, 0);
+      if (opts.scrollNote) {
+        requestAnimationFrame(() => scrollToNote(opts.scrollNote));
+      }
     }
 
     function showHStep(step) {
@@ -1707,7 +1989,7 @@ user: Mara and Kael sneak…
           if (step) showHStep(step);
           return;
         }
-        show(id);
+        show(id, { scrollNote: go.getAttribute("data-scroll-note") || undefined });
         return;
       }
       const expandChat = e.target.closest("[data-chat-expand]");
@@ -1746,10 +2028,31 @@ user: Mara and Kael sneak…
         if (el) el.classList.toggle("open");
         return;
       }
+      const notesView = e.target.closest("[data-notes-view]");
+      if (notesView) {
+        const root = notesView.closest(".screen") || document;
+        const mode = notesView.getAttribute("data-notes-view");
+        root.querySelectorAll("[data-notes-view]").forEach((b) => {
+          b.classList.toggle("on", b === notesView);
+        });
+        root.querySelectorAll("[data-notes-panel]").forEach((p) => {
+          p.classList.toggle("hidden", p.getAttribute("data-notes-panel") !== mode);
+        });
+        return;
+      }
       const open = e.target.closest("[data-open]");
       if (open) {
         const el = document.getElementById(open.getAttribute("data-open"));
-        if (el) el.classList.add("open");
+        if (el) {
+          if (open.getAttribute("data-open") === "mDeleteNote") {
+            const nid = open.getAttribute("data-note-id") || "@note…";
+            const body = document.getElementById("deleteNoteBody");
+            if (body) {
+              body.innerHTML = "Remove <strong>" + nid + "</strong>? Briefs that still mention this tag will ignore it at Draft — no warning. AI never deletes notes — only you do.";
+            }
+          }
+          el.classList.add("open");
+        }
         return;
       }
       const closeBtn = e.target.closest("[data-close]");

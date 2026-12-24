@@ -77,6 +77,21 @@ INCLUDES: dict[str, frozenset[str]] = {
             "json_schema",
         }
     ),
+    "write_segment_chat": frozenset(
+        {
+            "system_role",
+            "style",
+            "canon",
+            "cast_list",
+            "character_evolution",
+            "rolling_notes",
+            "chapter_row",
+            "current_beat",
+            "prior_segment_summaries",
+            "segment_prose",
+            "thread_history",
+        }
+    ),
     "write_segment": frozenset(
         {
             "system_role",
@@ -210,6 +225,7 @@ EXCLUDES_ASSERT: dict[str, frozenset[str]] = {
     ),
     "beat_plan_chat": frozenset({"segment_prose", "assembled_chapter"}),
     "beat_plan_extract": frozenset({"segment_prose", "assembled_chapter"}),
+    "write_segment_chat": frozenset({"beat_list", "assembled_chapter"}),
     "write_segment": frozenset({"thread_history", "beat_list", "assembled_chapter"}),
     "write_segment_continue": frozenset(
         {"thread_history", "beat_list", "assembled_chapter"}
@@ -384,7 +400,8 @@ def _saved_summaries_tail(db: StoryDB, chapter_id: str | None) -> str:
         before = chapters[:idx] if idx is not None else chapters
     else:
         before = chapters
-    saved = [c for c in before if c.get("has_official")][-3:]
+    # Prefer more prior chapter summaries so Continuity can carry older facts forward.
+    saved = [c for c in before if c.get("has_official")][-8:]
     lines = []
     for c in saved:
         lines.append(

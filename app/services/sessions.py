@@ -1,4 +1,8 @@
-"""In-memory unlock sessions; DEK wiped on lock / idle."""
+"""In-memory unlock sessions; DEK wiped on lock / idle.
+
+Multiple devices/tabs may hold concurrent sessions for the same story.
+Locking one session does not kick the others.
+"""
 
 from __future__ import annotations
 
@@ -47,21 +51,26 @@ class Session:
 class SessionStore:
     def __init__(self) -> None:
         self._sessions: dict[str, Session] = {}
-        self._by_story: dict[str, str] = {}  # story_id -> token
+        self._by_story: dict[str, set[str]] = {}  # story_id -> session tokens
         self._lock = threading.RLock()
 
     def create(self, story_id: str, dek: bytearray, db: StoryDB) -> Session:
+        """Open a new session. Does not replace other devices' unlocks."""
         with self._lock:
-            # Replace any existing session for this story
-            old = self._by_story.get(story_id)
-            if old:
-                self._lock_token(old, reason="replaced")
             token = secrets.token_urlsafe(32)
+            # Own a mutable DEK for this session + its StoryDB only. Never share
+            # the buffer with another device's session (wipe must stay local).
+            owned = dek if isinstance(dek, bytearray) else bytearray(dek)
+            if getattr(db, "_dek", None) is not owned:
+                db._dek = owned
             session = Session(
-                token=token, story_id=story_id, dek=dek, db=db
+                token=token,
+                story_id=story_id,
+                dek=owned,
+                db=db,
             )
             self._sessions[token] = session
-            self._by_story[story_id] = token
+            self._by_story.setdefault(story_id, set()).add(token)
             return session
 
     def get(self, token: str | None) -> Optional[Session]:
@@ -94,11 +103,16 @@ class SessionStore:
             return self._lock_token(token, reason="explicit")
 
     def lock_story(self, story_id: str) -> bool:
+        """Lock every session for this story (e.g. soft-delete)."""
         with self._lock:
-            token = self._by_story.get(story_id)
-            if not token:
+            tokens = list(self._by_story.get(story_id) or ())
+            if not tokens:
                 return False
-            return self._lock_token(token, reason="explicit")
+            ok = False
+            for token in tokens:
+                if self._lock_token(token, reason="explicit"):
+                    ok = True
+            return ok
 
     def get_for_story(self, story_id: str, token: str | None) -> Optional[Session]:
         session = self.get(token)
@@ -108,13 +122,18 @@ class SessionStore:
 
     def is_unlocked(self, story_id: str) -> bool:
         with self._lock:
-            token = self._by_story.get(story_id)
-            if not token:
-                return False
-            return self.get(token) is not None
+            tokens = list(self._by_story.get(story_id) or ())
+            for token in tokens:
+                if self.get(token) is not None:
+                    return True
+            return False
+
+    def session_count(self, story_id: str) -> int:
+        with self._lock:
+            return len(self._by_story.get(story_id) or ())
 
     def sweep_idle(self) -> list[str]:
-        """Lock expired sessions. Returns locked story_ids."""
+        """Lock expired sessions. Returns story_ids that had at least one idle lock."""
         policy = app_settings.idle_policy()
         if not policy["enabled"]:
             return []
@@ -135,15 +154,19 @@ class SessionStore:
         session = self._sessions.pop(token, None)
         if session is None:
             return False
-        if self._by_story.get(session.story_id) == token:
-            self._by_story.pop(session.story_id, None)
+        tokens = self._by_story.get(session.story_id)
+        if tokens is not None:
+            tokens.discard(token)
+            if not tokens:
+                self._by_story.pop(session.story_id, None)
+                # Undo is story-scoped — only clear when no device remains unlocked.
+                apply_undo_store.clear_story(session.story_id)
         try:
             session.db.close()
         except Exception:
             pass
         wipe_bytes(session.dek)
         session.dek = bytearray()
-        apply_undo_store.clear_story(session.story_id)
         ops_log(
             event="lock",
             msg="idle_lock" if reason == "idle" else "story_locked",
@@ -153,5 +176,4 @@ class SessionStore:
         return True
 
 
-# Process-wide store (single-user Phase 1)
 store = SessionStore()

@@ -689,6 +689,110 @@ button { cursor: pointer; }
   padding: 1rem; color: #6a5535;
 }
 
+.ms-workspace .manuscript {
+  max-width: none;
+  margin: 0;
+  padding: 1.1rem 1.25rem 1.5rem;
+  overflow: auto;
+  min-height: 620px;
+}
+.hidden { display: none !important; }
+.mode-toggle {
+  display: flex; max-width: 28rem; border: 1px solid var(--line); border-radius: 999px; overflow: hidden;
+  margin-bottom: 0.75rem;
+}
+.mode-toggle button {
+  flex: 1; border: 0; background: #fff; padding: 0.4rem 0.55rem; font-size: 0.78rem;
+  border-right: 1px solid var(--line); color: var(--ink-soft);
+}
+.mode-toggle button:last-child { border-right: 0; }
+.mode-toggle button.on { background: var(--accent); color: #fff; font-weight: 600; }
+.notes-view-toggle {
+  display: inline-flex; gap: 0.25rem; flex-wrap: wrap;
+}
+.notes-view-toggle button {
+  border: 1px solid var(--line); background: #fff; border-radius: 999px;
+  padding: 0.2rem 0.65rem; font-size: 0.72rem; color: var(--ink-soft);
+}
+.notes-view-toggle button.on {
+  background: var(--accent-soft); color: var(--accent-hover); border-color: transparent; font-weight: 600;
+}
+.notes-search-row { display: flex; gap: 0.35rem; align-items: stretch; }
+.notes-search-row .field-input { flex: 1; min-height: 2.2rem; }
+.notes-timeline { display: flex; flex-direction: column; gap: 1rem; }
+.notes-chapter-group { position: relative; padding-left: 0.85rem; }
+.notes-chapter-group::before {
+  content: ""; position: absolute; left: 0.15rem; top: 0.35rem; bottom: 0.15rem;
+  width: 2px; background: #c9d5d2; border-radius: 2px;
+}
+.notes-chapter-label {
+  font-size: 0.72rem; font-weight: 600; letter-spacing: 0.04em;
+  text-transform: uppercase; color: var(--muted); margin: 0 0 0.45rem;
+  display: flex; align-items: center; gap: 0.35rem;
+}
+.notes-chapter-label .dot-mark {
+  width: 0.55rem; height: 0.55rem; border-radius: 50%;
+  background: var(--accent); margin-left: -0.95rem; flex-shrink: 0;
+  box-shadow: 0 0 0 3px var(--surface-raised);
+}
+.note-card {
+  border: 1px solid var(--line); background: #fff; border-radius: 10px;
+  padding: 0.55rem 0.65rem; margin-bottom: 0.45rem;
+}
+.note-card:last-child { margin-bottom: 0; }
+.note-card-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 0.4rem;
+}
+.note-trash {
+  border: 0; background: transparent; padding: 0.15rem 0.25rem;
+  font-size: 0.95rem; line-height: 1; color: var(--muted); opacity: 0.75;
+  border-radius: 6px; flex-shrink: 0;
+}
+.note-trash:hover { color: var(--warn); opacity: 1; background: var(--warn-bg); }
+.note-card.is-flash {
+  outline: 2px solid var(--accent);
+  background: #eef5f3;
+  transition: outline-color 0.3s ease, background 0.3s ease;
+}
+.note-card .note-id {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.72rem; font-weight: 600; color: var(--accent);
+}
+.note-card .note-title {
+  font-weight: 600; font-size: 0.88rem; margin: 0.15rem 0 0.25rem;
+}
+.note-card .note-body {
+  font-size: 0.82rem; color: var(--ink-soft); margin: 0; line-height: 1.4;
+}
+.note-card .note-meta {
+  font-size: 0.68rem; color: var(--muted); margin-top: 0.35rem;
+}
+.note-tag {
+  display: inline; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.86em; font-weight: 600; color: var(--accent-hover);
+  background: var(--accent-soft); border-radius: 4px; padding: 0.05em 0.28em;
+  white-space: nowrap;
+}
+.note-ref-bar {
+  margin-top: 0.55rem; padding: 0.5rem 0.6rem;
+  background: #eef5f3; border: 1px solid #c5dbd6; border-radius: 8px;
+  font-size: 0.8rem; color: var(--ink-soft);
+}
+.note-ref-bar strong { color: var(--accent-hover); }
+.brief-note-tools {
+  display: flex; flex-wrap: wrap; gap: 0.3rem; margin-top: 0.3rem;
+}
+.ms-toolbar {
+  display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center;
+  margin-bottom: 0.85rem;
+}
+.bubble .inline-actions {
+  display: flex; flex-wrap: wrap; gap: 0.3rem; margin-top: 0.45rem;
+}
+@media (prefers-reduced-motion: reduce) {
+  .notes-drawer { transition: none; }
+}
+
 .warning-banner {
   background: var(--warn-bg); border: 1px solid #e5c4b6; color: var(--warn);
   border-radius: 8px; padding: 0.65rem 0.75rem; font-size: 0.86rem; margin: 0.75rem 0;

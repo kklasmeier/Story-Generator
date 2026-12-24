@@ -91,23 +91,37 @@ def build_pdf(db: StoryDB) -> tuple[bytes, str]:
     from fpdf import FPDF
 
     doc = manuscript_export_model(db)
-    pdf = FPDF(orientation="P", unit="mm", format="Letter")
-    pdf.set_auto_page_break(auto=True, margin=18)
-    pdf.set_margins(18, 18, 18)
 
     regular = _find_font(_DEJAVU_CANDIDATES)
     bold = _find_font(_DEJAVU_BOLD_CANDIDATES)
-    unicode_ok = False
-    if regular:
+    unicode_ok = bool(regular)
+    body_family = "Story" if unicode_ok else "Helvetica"
+
+    class StoryPDF(FPDF):
+        def footer(self) -> None:
+            self.set_y(-14)
+            self.set_x(self.l_margin)
+            self.set_text_color(100, 100, 100)
+            self.set_font(body_family, size=9)
+            label = f"Page {self.page_no()} of {{nb}}"
+            if not unicode_ok:
+                label = label.encode("latin-1", errors="replace").decode("latin-1")
+            self.cell(self.epw, 8, label, align="C")
+            self.set_text_color(0, 0, 0)
+
+    pdf = StoryPDF(orientation="P", unit="mm", format="Letter")
+    pdf.alias_nb_pages()
+    # Leave room for the centered "Page X of Y" footer.
+    pdf.set_auto_page_break(auto=True, margin=20)
+    # Left/right doubled vs top (18) for a narrower reading column.
+    pdf.set_margins(36, 18, 36)
+
+    if unicode_ok:
         pdf.add_font("Story", fname=str(regular))
         if bold:
             pdf.add_font("Story", style="B", fname=str(bold))
         else:
             pdf.add_font("Story", style="B", fname=str(regular))
-        unicode_ok = True
-        body_family = "Story"
-    else:
-        body_family = "Helvetica"
 
     def _safe(s: str) -> str:
         if unicode_ok:

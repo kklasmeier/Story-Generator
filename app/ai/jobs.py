@@ -8,6 +8,7 @@ from typing import Any, AsyncIterator
 
 from app.ai.budgets import JSON_JOBS, sampling_options
 from app.ai.compiler import compile_pack
+from app.ai.continuity_names import enrich_continuity_new_characters
 from app.ai.json_extract import (
     RETRY_USER,
     ExtractError,
@@ -68,6 +69,7 @@ SCOPE_FOR_JOB = {
     "outline_extract": "outline",
     "beat_plan_chat": "chapter",
     "beat_plan_extract": "chapter",
+    "write_segment_chat": "chapter",
     "write_segment": "chapter",
     "write_segment_continue": "chapter",
     "write_segment_revise": "chapter",
@@ -525,35 +527,84 @@ def apply_parsed(
         return {"target": "beat_summary", "result": result}
 
     if job_type == "continuity_update":
+        parsed = enrich_continuity_new_characters(db, chapter_id, parsed)
         before_notes = db.get_rolling_notes() or ""
         before_evo = db.get_character_evolution()
-        apply_undo_store.push(
-            ApplySnapshot(
-                story_id=story_id,
-                target="continuity",
-                target_id=None,
-                before={
-                    "rolling_notes": before_notes,
-                    "character_evolution": before_evo,
-                },
-            )
-        )
-        notes = parsed.get("rolling_notes") or ""
-        mode = parsed.get("mode") or "replace"
+        created_ids: list[str] = []
+
+        notes = (parsed.get("rolling_notes") or "").strip()
+        mode = (parsed.get("mode") or "replace").strip().lower()
         if mode == "append" and before_notes:
-            notes = before_notes.rstrip() + "\n" + notes
+            notes = before_notes.rstrip() + "\n\n" + notes if notes else before_notes
+        elif not notes and before_notes:
+            # Never wipe accumulated notes with an empty model reply.
+            notes = before_notes
+        elif (
+            before_notes
+            and notes
+            and len(notes) < max(80, int(len(before_notes) * 0.5))
+        ):
+            # Model returned a thin rewrite — keep prior facts and append the delta.
+            notes = before_notes.rstrip() + "\n\n" + notes
         db.set_rolling_notes(notes)
 
-        evo_map: dict[str, str] = {}
+        # Introduce people named in this chapter who are not on Cast yet.
+        for item in parsed.get("new_characters") or []:
+            if not isinstance(item, dict):
+                continue
+            name = str(item.get("name") or "").strip()
+            if not name:
+                continue
+            if db.find_character_id_by_name(name):
+                continue
+            fields = {k: item[k] for k in CAST_FIELD_KEYS if k in item and item[k]}
+            fields["name"] = name
+            first_met = str(item.get("first_met") or "").strip()
+            if first_met:
+                rel = str(fields.get("relationships") or "").strip()
+                intro = f"First met: {first_met}"
+                fields["relationships"] = f"{rel}\n{intro}".strip() if rel else intro
+            ch_new = db.create_character(fields)
+            created_ids.append(ch_new["id"])
+
+        cast = db.list_characters()
+        cast_ids = {c["id"] for c in cast}
+        before_chars = before_evo.get("characters") or {}
+        if not isinstance(before_chars, dict):
+            before_chars = {}
+        # Carry forward prior evolution for every current cast member.
+        evo_map: dict[str, str] = {
+            c["id"]: str(before_chars.get(c["id"]) or "") for c in cast
+        }
         for item in parsed.get("character_evolution") or []:
             if not isinstance(item, dict):
                 continue
             cid = item.get("character_id")
+            if cid and cid not in cast_ids:
+                cid = None  # hallucinated / stale id — try name
             if not cid and item.get("name"):
                 cid = db.find_character_id_by_name(str(item.get("name") or ""))
-            if not cid:
+            if not cid or cid not in cast_ids:
                 continue
-            evo_map[cid] = item.get("evolution") or ""
+            text = item.get("evolution")
+            if text is None:
+                continue
+            text = str(text)
+            # Empty string from the model should not erase a prior snapshot.
+            if text.strip() or not evo_map.get(cid):
+                evo_map[cid] = text
+        # Seed evolution for newly created cast from first_met when model omitted them.
+        name_to_first = {}
+        for item in parsed.get("new_characters") or []:
+            if isinstance(item, dict) and item.get("name"):
+                name_to_first[str(item["name"]).strip().lower()] = str(
+                    item.get("first_met") or ""
+                ).strip()
+        for c in cast:
+            if c["id"] in created_ids and not (evo_map.get(c["id"]) or "").strip():
+                seed = name_to_first.get((c.get("name") or "").strip().lower(), "")
+                if seed:
+                    evo_map[c["id"]] = f"Newly introduced. {seed}"
         ch = db.get_chapter(chapter_id) if chapter_id else None
         evo_payload = {
             "as_of_chapter_id": chapter_id,
@@ -562,6 +613,18 @@ def apply_parsed(
             "characters": evo_map,
         }
         evo = db.set_character_evolution(evo_payload)
+        apply_undo_store.push(
+            ApplySnapshot(
+                story_id=story_id,
+                target="continuity",
+                target_id=None,
+                before={
+                    "rolling_notes": before_notes,
+                    "character_evolution": before_evo,
+                    "created_ids": created_ids,
+                },
+            )
+        )
         ops_log(
             event="apply",
             msg="continuity_saved",
@@ -571,7 +634,12 @@ def apply_parsed(
         )
         return {
             "target": "continuity",
-            "result": {"rolling_notes": notes, "character_evolution": evo},
+            "result": {
+                "rolling_notes": notes,
+                "character_evolution": evo,
+                "created_ids": created_ids,
+            },
+            "created_ids": created_ids,
         }
 
     if job_type == "refresh_chapter_summary":
@@ -671,6 +739,11 @@ def undo_last_apply(db: StoryDB, story_id: str) -> dict[str, Any]:
             ),
         }
     if snap.target == "continuity":
+        for cid in snap.before.get("created_ids") or []:
+            try:
+                db.delete_character(cid)
+            except Exception:
+                pass
         db.set_rolling_notes(snap.before.get("rolling_notes") or "")
         evo = snap.before.get("character_evolution") or {}
         db.set_character_evolution(evo)

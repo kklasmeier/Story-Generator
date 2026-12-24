@@ -41,3 +41,4 @@ Thumbs.db
 *.log
 /tmp/
 .cache/
+continuity_rebuild_out/

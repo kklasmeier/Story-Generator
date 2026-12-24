@@ -7,8 +7,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=Source+Serif+4:opsz,wght@8..60,400;8..60,600;8..60,700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/app.css?v=20261222a" />
-  <link rel="stylesheet" href="/static/mobile.css?v=20261222a" />
+  <link rel="stylesheet" href="/static/app.css?v=20261222c" />
+  <link rel="stylesheet" href="/static/mobile.css?v=20261222c" />
   <script>
     (function () {
       try {
@@ -92,8 +92,9 @@
       <section id="viewCreate" class="view body-pad" style="max-width:28rem">
         <h2 style="font-family:var(--font-prose);margin:0 0 0.75rem">New story</h2>
         <div class="field">
-          <label for="createLabel">Optional list label (encrypted)</label>
-          <input id="createLabel" class="field-input" autocomplete="off" />
+          <label for="createLabel">List name (shown on home when locked)</label>
+          <input id="createLabel" class="field-input" autocomplete="off" placeholder="e.g. Bakery Night" />
+          <p class="note" style="margin:0.35rem 0 0">Stored outside the vault so you can tell locked stories apart. Separate from Working title.</p>
         </div>
         <div class="field">
           <label class="check-row">
@@ -154,6 +155,8 @@
         <div id="ttsBar" class="toast-bar hidden" aria-live="polite" style="margin:0.5rem 0 0">
           <span id="ttsStatus">Idle</span>
           <button type="button" class="btn" id="btnTtsPause" hidden>Pause</button>
+          <button type="button" class="btn" id="btnTtsPrevPart" hidden title="Previous part">⟵ Part</button>
+          <button type="button" class="btn" id="btnTtsNextPart" hidden title="Next part">Part ⟶</button>
           <button type="button" class="btn" id="btnTtsBack" hidden title="Go back 15 seconds">−15s</button>
           <button type="button" class="btn" id="btnTtsRestart" hidden title="Restart from the beginning">Restart</button>
           <button type="button" class="btn" id="btnTtsStop">Stop</button>
@@ -220,6 +223,13 @@
                 <p class="next-cue">Fill by hand or chat → Apply — either path is fine. When the spine feels right, <strong>Save canon</strong>, then go to Cast.</p>
               </div>
               <div class="panel">
+                <div class="field">
+                  <div class="lbl"><label for="f_list_label">List name</label>
+                    <span class="help-tip"><button type="button" class="help-btn" aria-label="About list name">?</button><span class="help-pop" role="tooltip"><strong>List name</strong>Shown on the home screen even while locked. Plaintext outside the vault — not the same as Working title.</span></span>
+                  </div>
+                  <input id="f_list_label" class="field-input" autocomplete="off" placeholder="Name on the locked story card" />
+                  <p class="note" style="margin:0.35rem 0 0">Visible when locked. Working title below stays encrypted.</p>
+                </div>
                 <div class="field">
                   <div class="lbl"><label for="f_working_title">Working title</label>
                     <span class="help-tip"><button type="button" class="help-btn" aria-label="About working title">?</button><span class="help-pop" role="tooltip"><strong>Working title</strong>Something to call the project. Encrypted with the story.</span></span>
@@ -374,14 +384,20 @@
                 <div class="panel">
                   <div class="lbl" style="margin-bottom:0.35rem"><span style="text-transform:uppercase;letter-spacing:0.05em;font-weight:600;font-size:0.78rem;color:var(--muted)">Chapter summary (from Outline)</span></div>
                   <p class="note" id="planChapterSummary" style="margin:0 0 0.85rem">—</p>
-                  <div class="field" style="margin:0 0 0.85rem">
-                    <div class="field-label-row">
-                      <label for="planChapterSetup">Chapter setup</label>
-                      <span class="help-tip"><button type="button" class="help-btn" aria-label="About chapter setup">?</button><span class="help-pop" role="tooltip"><strong>Chapter setup</strong>Your long planning brief for this chapter — scenes you want, beats of business, props, emotional turns, constraints. Autosaved. Beat-plan AI uses this as primary fuel so you don’t re-paste it into chat.</span></span>
+                  <details class="summary-fold chapter-setup-fold" id="chapterSetupFold" style="margin:0 0 0.85rem">
+                    <summary>
+                      <span class="summary-fold-title">
+                        <span class="summary-fold-chevron" aria-hidden="true">▸</span>
+                        Chapter setup
+                        <span class="help-tip" onclick="event.preventDefault()"><button type="button" class="help-btn" aria-label="About chapter setup">?</button><span class="help-pop" role="tooltip"><strong>Chapter setup</strong>Your long planning brief for this chapter — scenes, props, emotional turns, constraints. Autosaved. Beat-plan AI uses this as primary fuel. Opens automatically when there are no beats yet.</span></span>
+                      </span>
+                      <span class="summary-fold-status badge gap" id="chapterSetupStatus">Empty</span>
+                    </summary>
+                    <div class="summary-fold-body">
+                      <textarea id="planChapterSetup" class="field-input summary-fold-text" rows="10" data-autogrow spellcheck="true" style="min-height:10rem;resize:vertical" placeholder="Paste or write the full chapter setup here — everything you’d tell the AI before asking it to draft beats…"></textarea>
+                      <p class="note" style="margin:0.35rem 0 0">Autosaves. Then in chat: e.g. “Draft beats from the chapter setup.”</p>
                     </div>
-                    <textarea id="planChapterSetup" class="field-input" rows="10" data-autogrow spellcheck="true" style="min-height:10rem;resize:vertical" placeholder="Paste or write the full chapter setup here — everything you’d tell the AI before asking it to draft beats…"></textarea>
-                    <p class="note" style="margin:0.35rem 0 0">Autosaves. Then in chat: e.g. “Draft beats from the chapter setup.”</p>
-                  </div>
+                  </details>
                   <div style="display:flex;gap:0.4rem;flex-wrap:wrap;margin-bottom:0.65rem">
                     <button type="button" class="btn primary" id="btnAddBeat">+ Add beat</button>
                   </div>
@@ -395,7 +411,7 @@
                 <div class="write-seg-head">
                   <div>
                     <h2 style="font-family:var(--font-prose);font-size:1.25rem;margin:0 0 0.25rem">Write segments</h2>
-                    <p class="note" style="margin:0">One beat at a time. The box below is where the chapter gets written.</p>
+                    <p class="note" style="margin:0">One beat at a time. Chat answers questions without changing the box — Draft / Continue / Apply revision / Rewrite selection write into it. <strong>Save Chapter</strong> assembles every beat in this chapter (you can press it from any beat).</p>
                   </div>
                   <button type="button" class="btn" id="btnBackPlan">← Plan beats</button>
                 </div>
@@ -519,7 +535,7 @@
             <div id="tabContinuity" class="tab-pane hidden">
               <div class="work-head">
                 <h2>Continuity</h2>
-                <p class="next-cue">No Continuity chat. After <strong>Save Chapter</strong>: one-shot update to rolling notes + character evolution. Summaries live on Write / Outline.</p>
+                <p class="next-cue">No Continuity chat. After <strong>Save Chapter</strong> (from any beat): one-shot update for factual rolling notes, character evolution, and newly introduced people. Summaries live on Write / Outline.</p>
               </div>
               <div class="panel" style="background:var(--paper-2, #f7f5f1)">
                 <p class="note" style="margin:0"><strong>Where summaries live</strong><br />
@@ -850,6 +866,6 @@
     Chat
   </button>
 
-  <script src="/static/app.js?v=20261222a"></script>
+  <script src="/static/app.js?v=20261223j"></script>
 </body>
 </html>
